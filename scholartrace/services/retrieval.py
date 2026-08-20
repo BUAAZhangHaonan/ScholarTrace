@@ -683,6 +683,8 @@ async def run_query_pipeline(
 
     pipeline_start = time.monotonic()
     pipeline_timer = PipelineTimer("query_pipeline")
+    pipeline_status = "success"
+    pipeline_errors: list[str] = []
     logger.info(
         "[PIPELINE] === Query pipeline started === "
         "final_limit=%s agent_candidate_limit=%s coarse_pool_limit=%s",
@@ -694,7 +696,17 @@ async def run_query_pipeline(
     with pipeline_timer.stage("parse_theme"):
         # parse_theme may make a sync HTTP LLM call (up to 30s) internally;
         # run it in a thread so it does not block the event loop.
-        theme = await asyncio.to_thread(parse_theme, document_text)
+        try:
+            theme = await asyncio.to_thread(parse_theme, document_text)
+        except Exception as exc:
+            logger.exception("[PIPELINE] Theme parsing failed; using raw text")
+            theme = Theme(
+                id="parse-failed",
+                document_text=document_text,
+                parsed_queries=[document_text[:200]] if document_text else [],
+            )
+            pipeline_status = "fallback"
+            pipeline_errors.append(f"parse_theme: {exc}")
     logger.info(
         "[PIPELINE] Theme parsed in %.2fs: id=%s queries=%d",
         time.monotonic() - pipeline_start,
@@ -795,8 +807,6 @@ async def run_query_pipeline(
     selection_results: list[dict[str, Any]] | None = None
     max_attempts = len(pool.entries) * 2  # try each model up to twice
     last_error = ""
-    pipeline_status = "success"
-    pipeline_errors: list[str] = []
 
     try:
         with pipeline_timer.stage("agent_refinement"):
