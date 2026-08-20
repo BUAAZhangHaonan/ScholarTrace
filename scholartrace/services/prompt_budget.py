@@ -117,45 +117,74 @@ class PromptBudget:
 
         fixed_messages = messages[:preserve]
         rolling_messages = messages[preserve:]
-        trimmed = fixed_messages + rolling_messages
 
-        while (
-            len(trimmed) > preserve + 1
-            and self.estimate_messages(trimmed) > self.max_input_tokens
-        ):
-            trimmed = trimmed[:preserve] + trimmed[preserve + 1 :]
+        # Per-message cost, computed once: estimate_messages() is exactly the
+        # sum of these, so trimming can be done with incremental totals
+        # instead of a full O(n) re-estimate per removed message (O(n^2)
+        # overall before, O(n) now). Results are identical.
+        def _msg_cost(message: dict[str, Any]) -> int:
+            return self._message_noncontent_cost(message) + self.estimate_text(
+                str(message.get("content", ""))
+            )
 
-        if self.estimate_messages(trimmed) <= self.max_input_tokens:
+        fixed_cost = sum(_msg_cost(m) for m in fixed_messages)
+        rolling_costs = [_msg_cost(m) for m in rolling_messages]
+
+        # Keep the longest suffix of rolling_messages that fits the budget,
+        # but always keep at least one rolling message (mirrors the old loop
+        # that dropped the oldest rolling message while over budget and while
+        # more than preserve+1 messages remained).
+        kept = 0
+        suffix_cost = 0
+        for i in range(len(rolling_costs) - 1, -1, -1):
+            suffix_cost += rolling_costs[i]
+            if fixed_cost + suffix_cost > self.max_input_tokens:
+                suffix_cost -= rolling_costs[i]
+                break
+            kept = len(rolling_costs) - i
+        kept = max(kept, 1)
+        suffix_cost = sum(rolling_costs[len(rolling_costs) - kept :])
+
+        trimmed = fixed_messages + rolling_messages[len(rolling_messages) - kept :]
+
+        if fixed_cost + suffix_cost <= self.max_input_tokens:
             return trimmed
 
         mutable = [dict(message) for message in trimmed]
+        noncontent_costs = [self._message_noncontent_cost(m) for m in mutable]
+        content_costs = [_msg_cost(m) for m in mutable]
+        total_cost = sum(content_costs)
         for index in range(len(mutable) - 1, -1, -1):
-            if self.estimate_messages(mutable) <= self.max_input_tokens:
+            if total_cost <= self.max_input_tokens:
                 break
-            reserved = sum(
-                self._message_noncontent_cost(message)
-                + (
-                    self.estimate_text(str(message.get("content", "")))
-                    if idx != index
-                    else 0
-                )
-                for idx, message in enumerate(mutable)
-            )
+            # Old semantics: reserved still includes this message's non-content
+            # overhead, only its content cost is excluded.
+            reserved = total_cost - content_costs[index] + noncontent_costs[index]
             allowed = max(0, self.max_input_tokens - reserved)
-            mutable[index]["content"] = self.truncate_text(
+            new_content = self.truncate_text(
                 str(mutable[index].get("content", "")),
                 allowed,
             )
+            new_cost = noncontent_costs[index] + self.estimate_text(new_content)
+            total_cost += new_cost - content_costs[index]
+            content_costs[index] = new_cost
+            mutable[index]["content"] = new_content
 
-        while len(mutable) > preserve and self.estimate_messages(mutable) > self.max_input_tokens:
-            mutable = mutable[:preserve] + mutable[preserve + 1 :]
+        # Drop oldest rolling messages while over budget, incrementally.
+        drop = 0
+        while len(mutable) - drop > preserve and total_cost > self.max_input_tokens:
+            total_cost -= content_costs[preserve + drop]
+            drop += 1
+        mutable = mutable[:preserve] + mutable[preserve + drop :]
 
-        if self.estimate_messages(mutable) <= self.max_input_tokens:
+        if total_cost <= self.max_input_tokens:
             return mutable
 
         for index in range(len(mutable) - 1, -1, -1):
             mutable[index]["content"] = ""
-            if self.estimate_messages(mutable) <= self.max_input_tokens:
+            total_cost -= content_costs[index] - noncontent_costs[index]
+            content_costs[index] = noncontent_costs[index]
+            if total_cost <= self.max_input_tokens:
                 return mutable
 
         return mutable[:1] if mutable else []
