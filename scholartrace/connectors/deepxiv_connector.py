@@ -65,20 +65,16 @@ class DeepXivConnector(BaseConnector):
             remaining = max_results - len(results)
             fetch_size = min(page_size, remaining)
 
-            try:
-                data = await self._reader.search(
-                    query,
-                    size=fetch_size,
-                    offset=offset,
-                    search_mode=search_mode,
-                    categories=categories,
-                    authors=authors,
-                )
-            except RuntimeError:
-                raise
-            except Exception:
-                logger.exception("DeepXiv search failed at offset %d", offset)
-                break
+            # Network/API errors propagate: the retrieval fan-out treats a
+            # failed connector differently from an exhausted result set.
+            data = await self._reader.search(
+                query,
+                size=fetch_size,
+                offset=offset,
+                search_mode=search_mode,
+                categories=categories,
+                authors=authors,
+            )
 
             hits = data.get("results") or data.get("hits") or []
             if not hits:
