@@ -9,6 +9,8 @@ Includes DeepXiv integration endpoints for:
 
 from __future__ import annotations
 
+import hashlib
+
 import asyncio
 import logging
 
@@ -84,7 +86,9 @@ def _get_settings() -> Settings:
 def _client_budget_key(request: Request) -> str:
     token = extract_access_token(request.headers)
     if token:
-        return f"token:{token}"
+        # Hash the token so raw secrets never sit in budget-map keys/logs.
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+        return f"token:{digest}"
     if request.client and request.client.host:
         return f"ip:{request.client.host}"
     return "local"
