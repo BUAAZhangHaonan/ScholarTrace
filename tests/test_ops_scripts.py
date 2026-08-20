@@ -6,7 +6,6 @@ import stat
 import subprocess
 from pathlib import Path
 
-import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +13,7 @@ RUN_SCRIPT = ROOT / "run_scholartrace_mcp_sse.sh"
 STOP_SCRIPT = ROOT / "stop_scholartrace_mcp_sse.sh"
 STATUS_SCRIPT = ROOT / "status_scholartrace_mcp_sse.sh"
 SESSION_NAME = "scholartrace_mcp_sse"
-LAN_URL = "http://172.17.194.210:8001/sse"
+LAN_URL = "http://127.0.0.1:8001/sse"
 AUTH_HEADER = "Authorization: Bearer g203-mcp"
 
 
@@ -144,7 +143,7 @@ def test_run_loads_repo_env_and_reports_it(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Loaded repo .env" in result.stdout
     assert "env-session" in result.stdout
-    assert "http://172.17.194.210:8123/sse" in result.stdout
+    assert "http://127.0.0.1:8123/sse" in result.stdout
     assert "Authorization: Bearer env-token" in result.stdout
     assert "tmux has-session -t env-session" in result.stdout
     assert "tmux attach -t env-session" in result.stdout
@@ -231,5 +230,5 @@ def test_status_reports_session_url_and_header(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "env-session" in result.stdout
-    assert "http://172.17.194.210:8123/sse" in result.stdout
+    assert "http://127.0.0.1:8123/sse" in result.stdout
     assert "Authorization: Bearer env-token" in result.stdout
