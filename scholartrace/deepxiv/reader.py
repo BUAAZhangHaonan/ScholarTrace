@@ -27,6 +27,7 @@ _BASE_BACKOFF = 1.0
 
 class DeepXivAPIError(Exception):
     """Base exception for DeepXiv API errors."""
+
     def __init__(self, message: str, status_code: int | None = None):
         super().__init__(message)
         self.status_code = status_code
@@ -106,11 +107,6 @@ class DeepXivReader:
     # ------------------------------------------------------------------
     # Token management
     # ------------------------------------------------------------------
-    async def _headers(self) -> dict[str, str]:
-        """Get authorization headers with the current best token."""
-        token = await self._pool.get_token()
-        return {"Authorization": f"Bearer {token}"}
-
     async def _request_with_retry(
         self,
         method: str,
@@ -127,17 +123,23 @@ class DeepXivReader:
             headers = {"Authorization": f"Bearer {token}"}
             try:
                 resp = await self._client.request(
-                    method, url, json=json, params=params, headers=headers,
+                    method,
+                    url,
+                    json=json,
+                    params=params,
+                    headers=headers,
                 )
                 if resp.status_code == 429:
                     retry_after = None
                     header_value = resp.headers.get("retry-after")
                     if header_value and header_value.isdigit():
                         retry_after = int(header_value)
+                    last_error = DeepXivRateLimitError("Rate limit exceeded (429)", 429)
                     await self._pool.mark_rate_limited(token, retry_after)
-                    backoff = _BASE_BACKOFF * (2 ** attempt) + random.uniform(0, 0.5)
+                    backoff = _BASE_BACKOFF * (2**attempt) + random.uniform(0, 0.5)
                     logger.warning(
-                        "DeepXiv rate limit, retry %.1fs", backoff,
+                        "DeepXiv rate limit, retry %.1fs",
+                        backoff,
                     )
                     await asyncio.sleep(backoff)
                     continue
@@ -153,7 +155,7 @@ class DeepXivReader:
             except DeepXivAPIError as e:
                 last_error = e
                 if attempt < _MAX_RETRIES - 1:
-                    backoff = _BASE_BACKOFF * (2 ** attempt)
+                    backoff = _BASE_BACKOFF * (2**attempt)
                     await asyncio.sleep(backoff)
                     continue
                 raise
@@ -207,7 +209,8 @@ class DeepXivReader:
         """Get paper metadata: title, abstract, authors, sections with TLDRs."""
         try:
             resp = await self._request_with_retry(
-                "GET", f"/api/arxiv/{arxiv_id}/head",
+                "GET",
+                f"/api/arxiv/{arxiv_id}/head",
             )
             return resp.json()
         except DeepXivNotFoundError:
@@ -217,7 +220,8 @@ class DeepXivReader:
         """Get brief paper info: title, TLDR, keywords, citations."""
         try:
             resp = await self._request_with_retry(
-                "GET", f"/api/arxiv/{arxiv_id}/brief",
+                "GET",
+                f"/api/arxiv/{arxiv_id}/brief",
             )
             return resp.json()
         except DeepXivNotFoundError:
@@ -230,7 +234,8 @@ class DeepXivReader:
         """Get full paper text in markdown format."""
         try:
             resp = await self._request_with_retry(
-                "GET", f"/api/arxiv/{arxiv_id}/raw",
+                "GET",
+                f"/api/arxiv/{arxiv_id}/raw",
             )
             return resp.text
         except DeepXivNotFoundError:
@@ -240,7 +245,8 @@ class DeepXivReader:
         """Get first ~10k characters of a paper."""
         try:
             resp = await self._request_with_retry(
-                "GET", f"/api/arxiv/{arxiv_id}/preview",
+                "GET",
+                f"/api/arxiv/{arxiv_id}/preview",
             )
             return resp.json()
         except DeepXivNotFoundError:
@@ -250,7 +256,8 @@ class DeepXivReader:
         """Get a specific section's content."""
         try:
             resp = await self._request_with_retry(
-                "GET", f"/api/arxiv/{arxiv_id}/section/{section_name}",
+                "GET",
+                f"/api/arxiv/{arxiv_id}/section/{section_name}",
             )
             return resp.text
         except DeepXivNotFoundError:
@@ -275,7 +282,9 @@ class DeepXivReader:
             "fields": fields,
         }
         resp = await self._request_with_retry(
-            "POST", "/api/semantic_scholar/search", json=body,
+            "POST",
+            "/api/semantic_scholar/search",
+            json=body,
         )
         return resp.json()
 

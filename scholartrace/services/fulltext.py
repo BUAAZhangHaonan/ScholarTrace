@@ -442,7 +442,9 @@ def read_cached_fulltext(
     state = storage.get_fulltext_state(current.id)
     if state is None:
         acquisition_state = (
-            AcquisitionState.AVAILABLE if current.fulltext_available else AcquisitionState.MISSING
+            AcquisitionState.AVAILABLE
+            if current.fulltext_available
+            else AcquisitionState.MISSING
         )
         state = _make_fulltext_state(current.id, acquisition_state)
     artifacts = storage.get_artifacts_by_work(current.id)
@@ -461,8 +463,12 @@ def read_cached_fulltext(
         "access_status": current.access_status.value,
         "acquisition_state": state.acquisition_state.value,
         "needs_acquisition": needs_acquisition,
-        "last_attempt_at": state.last_attempt_at.isoformat() if state.last_attempt_at else None,
-        "next_retry_at": state.next_retry_at.isoformat() if state.next_retry_at else None,
+        "last_attempt_at": state.last_attempt_at.isoformat()
+        if state.last_attempt_at
+        else None,
+        "next_retry_at": state.next_retry_at.isoformat()
+        if state.next_retry_at
+        else None,
         "error_message": state.error_message,
         "artifacts": [_artifact_payload(artifact) for artifact in artifacts],
         "sections": [_section_payload(section) for section in sections],
@@ -529,7 +535,9 @@ async def _attempt_metadata_url_acquisition(
 ) -> Work | None:
     response, safe_url = await _download_response(url, client)
     content = response.content
-    content_type = ((getattr(response, "headers", {}) or {}).get("content-type") or "").lower()
+    content_type = (
+        (getattr(response, "headers", {}) or {}).get("content-type") or ""
+    ).lower()
 
     if (
         "pdf" in content_type
@@ -584,9 +592,10 @@ async def _attempt_deepxiv_markdown_acquisition(
         return None
 
     sections = _parse_markdown_sections(markdown)
-    parsed_text = "\n\n".join(
-        content for _, content in sections if content.strip()
-    ).strip() or markdown.strip()
+    parsed_text = (
+        "\n\n".join(content for _, content in sections if content.strip()).strip()
+        or markdown.strip()
+    )
     return _persist_available_text(
         work,
         storage,
@@ -649,7 +658,9 @@ async def _acquire_fulltext_inner(
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
                 if current.arxiv_id:
                     try:
-                        result = await _attempt_html_acquisition(current, storage, settings, client)
+                        result = await _attempt_html_acquisition(
+                            current, storage, settings, client
+                        )
                         if result is not None:
                             return result
                     except FullTextFetchRejected as exc:
@@ -660,7 +671,9 @@ async def _acquire_fulltext_inner(
                             exc,
                         )
                     except Exception:
-                        logger.debug("HTML acquisition failed for %s", current.id, exc_info=True)
+                        logger.debug(
+                            "HTML acquisition failed for %s", current.id, exc_info=True
+                        )
 
                     try:
                         result = await _attempt_pdf_acquisition(
@@ -680,7 +693,11 @@ async def _acquire_fulltext_inner(
                             exc,
                         )
                     except Exception:
-                        logger.debug("arXiv PDF acquisition failed for %s", current.id, exc_info=True)
+                        logger.debug(
+                            "arXiv PDF acquisition failed for %s",
+                            current.id,
+                            exc_info=True,
+                        )
 
                 if current.pdf_url:
                     try:
@@ -701,7 +718,11 @@ async def _acquire_fulltext_inner(
                             exc,
                         )
                     except Exception:
-                        logger.debug("Metadata PDF acquisition failed for %s", current.id, exc_info=True)
+                        logger.debug(
+                            "Metadata PDF acquisition failed for %s",
+                            current.id,
+                            exc_info=True,
+                        )
 
                 for metadata_url in (current.oa_url, current.html_url):
                     if not metadata_url or metadata_url == current.pdf_url:
@@ -746,7 +767,26 @@ async def _acquire_fulltext_inner(
                             exc_info=True,
                         )
         except Exception:
-            logger.warning("Full-text acquisition failed for %s", current.id, exc_info=True)
+            logger.warning(
+                "Full-text acquisition failed for %s", current.id, exc_info=True
+            )
+        except BaseException:
+            # CancelledError and friends are BaseException: roll the ACQUIRING
+            # state back so the paper can be retried later instead of being
+            # permanently stuck in ACQUIRING.
+            now = _utcnow()
+            with storage.transaction(immediate=True) as conn:
+                storage.save_fulltext_state(
+                    _make_fulltext_state(
+                        current.id,
+                        AcquisitionState.MISSING,
+                        last_attempt_at=now,
+                        next_retry_at=now,
+                        error_message="Acquisition interrupted",
+                    ),
+                    conn=conn,
+                )
+            raise
 
     logger.warning("Negative-caching full-text miss for %s", current.id)
     return _persist_negative_cache(current, storage, "Full-text source unavailable")
@@ -762,7 +802,9 @@ async def acquire_fulltext(
     async with _INFLIGHT_LOCK:
         task = _INFLIGHT_ACQUIRES.get(work.id)
         if task is None:
-            task = asyncio.create_task(_acquire_fulltext_inner(work, storage, resolved_settings))
+            task = asyncio.create_task(
+                _acquire_fulltext_inner(work, storage, resolved_settings)
+            )
             _INFLIGHT_ACQUIRES[work.id] = task
         else:
             logger.info("Collapsing duplicate full-text acquisition for %s", work.id)
