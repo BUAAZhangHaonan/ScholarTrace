@@ -54,7 +54,9 @@ class ModelPoolEntry:
     @property
     def in_cooldown(self) -> bool:
         settings = get_settings()
-        return (time.monotonic() - self.last_error_time) < settings.model_pool_cooldown_seconds
+        return (
+            time.monotonic() - self.last_error_time
+        ) < settings.model_pool_cooldown_seconds
 
     def record_error(self) -> None:
         self.error_count += 1
@@ -68,24 +70,38 @@ class ModelPool:
     """Priority-ordered pool of LLM models with per-model concurrency control."""
 
     _instance: ModelPool | None = None
-    _lock: asyncio.Lock = asyncio.Lock()
+    # Lazy-init: see _get_lock().  Avoids creating an asyncio.Lock at import
+    # time, which historically bound itself to whatever event loop was active
+    # on older Python versions and could break under multiple event loops.
+    _lock: asyncio.Lock | None = None
 
     def __init__(self, entries: list[ModelPoolEntry]) -> None:
         self._entries = entries
 
     @classmethod
+    def _get_lock(cls) -> asyncio.Lock:
+        if cls._lock is None:
+            cls._lock = asyncio.Lock()
+        return cls._lock
+
+    @classmethod
     async def get(cls, settings: Settings) -> ModelPool:
         """Return (and lazily create) the singleton ModelPool."""
         if cls._instance is None:
-            async with cls._lock:
+            async with cls._get_lock():
                 if cls._instance is None:
                     cls._instance = cls._build(settings)
         return cls._instance
 
     @classmethod
     def reset(cls) -> None:
-        """Drop the singleton (useful in tests)."""
+        """Drop the singleton (useful in tests).
+
+        Also drops the lazily-created lock so the next ``get()`` rebinds to
+        whatever event loop is active at that point.
+        """
         cls._instance = None
+        cls._lock = None
 
     # ---- acquisition ---------------------------------------------------
 
@@ -131,71 +147,87 @@ class ModelPool:
 
         if model_path == "deepseek_flash":
             # DeepSeek Flash path: single model with 1M context
-            entries.append(ModelPoolEntry(
-                backend="deepseek",
-                model=settings.deepseek_flash_model,
-                api_key=settings.deepseek_api_key,
-                base_url=settings.deepseek_base_url,
-                max_concurrent=settings.deepseek_flash_max_concurrent,
-                semaphore=asyncio.Semaphore(settings.deepseek_flash_max_concurrent),
-            ))
+            entries.append(
+                ModelPoolEntry(
+                    backend="deepseek",
+                    model=settings.deepseek_flash_model,
+                    api_key=settings.deepseek_api_key,
+                    base_url=settings.deepseek_base_url,
+                    max_concurrent=settings.deepseek_flash_max_concurrent,
+                    semaphore=asyncio.Semaphore(settings.deepseek_flash_max_concurrent),
+                )
+            )
         elif model_path == "glm_extended":
             # GLM Extended path: glm-4.6 + glm-4.5 pool
             for model_name in settings.glm_extended_models.split(","):
                 model_name = model_name.strip()
                 if not model_name:
                     continue
-                entries.append(ModelPoolEntry(
-                    backend="glm",
-                    model=model_name,
-                    api_key=settings.bigmodel_api_key,
-                    base_url=settings.bigmodel_base_url,
-                    max_concurrent=settings.glm_extended_max_concurrent,
-                    semaphore=asyncio.Semaphore(settings.glm_extended_max_concurrent),
-                ))
+                entries.append(
+                    ModelPoolEntry(
+                        backend="glm",
+                        model=model_name,
+                        api_key=settings.bigmodel_api_key,
+                        base_url=settings.bigmodel_base_url,
+                        max_concurrent=settings.glm_extended_max_concurrent,
+                        semaphore=asyncio.Semaphore(
+                            settings.glm_extended_max_concurrent
+                        ),
+                    )
+                )
         else:
             # Default path: glm-5-turbo primary + fallbacks + deepseek + qwen
-            entries.append(ModelPoolEntry(
-                backend="glm",
-                model=settings.bigmodel_model,
-                api_key=settings.bigmodel_api_key,
-                base_url=settings.bigmodel_base_url,
-                max_concurrent=settings.glm_primary_max_concurrent,
-                semaphore=asyncio.Semaphore(settings.glm_primary_max_concurrent),
-            ))
+            entries.append(
+                ModelPoolEntry(
+                    backend="glm",
+                    model=settings.bigmodel_model,
+                    api_key=settings.bigmodel_api_key,
+                    base_url=settings.bigmodel_base_url,
+                    max_concurrent=settings.glm_primary_max_concurrent,
+                    semaphore=asyncio.Semaphore(settings.glm_primary_max_concurrent),
+                )
+            )
 
             for model_name in settings.bigmodel_fallback_models.split(","):
                 model_name = model_name.strip()
                 if not model_name:
                     continue
-                entries.append(ModelPoolEntry(
-                    backend="glm",
-                    model=model_name,
-                    api_key=settings.bigmodel_api_key,
-                    base_url=settings.bigmodel_base_url,
-                    max_concurrent=settings.glm_fallback_max_concurrent,
-                    semaphore=asyncio.Semaphore(settings.glm_fallback_max_concurrent),
-                ))
+                entries.append(
+                    ModelPoolEntry(
+                        backend="glm",
+                        model=model_name,
+                        api_key=settings.bigmodel_api_key,
+                        base_url=settings.bigmodel_base_url,
+                        max_concurrent=settings.glm_fallback_max_concurrent,
+                        semaphore=asyncio.Semaphore(
+                            settings.glm_fallback_max_concurrent
+                        ),
+                    )
+                )
 
             if settings.deepseek_api_key.strip():
-                entries.append(ModelPoolEntry(
-                    backend="deepseek",
-                    model=settings.deepseek_model,
-                    api_key=settings.deepseek_api_key,
-                    base_url=settings.deepseek_base_url,
-                    max_concurrent=settings.deepseek_max_concurrent,
-                    semaphore=asyncio.Semaphore(settings.deepseek_max_concurrent),
-                ))
+                entries.append(
+                    ModelPoolEntry(
+                        backend="deepseek",
+                        model=settings.deepseek_model,
+                        api_key=settings.deepseek_api_key,
+                        base_url=settings.deepseek_base_url,
+                        max_concurrent=settings.deepseek_max_concurrent,
+                        semaphore=asyncio.Semaphore(settings.deepseek_max_concurrent),
+                    )
+                )
 
             if settings.qwen_base_url.strip():
-                entries.append(ModelPoolEntry(
-                    backend="qwen",
-                    model=settings.qwen_model,
-                    api_key=settings.qwen_api_key,
-                    base_url=settings.qwen_base_url,
-                    max_concurrent=settings.qwen_max_concurrent,
-                    semaphore=asyncio.Semaphore(settings.qwen_max_concurrent),
-                ))
+                entries.append(
+                    ModelPoolEntry(
+                        backend="qwen",
+                        model=settings.qwen_model,
+                        api_key=settings.qwen_api_key,
+                        base_url=settings.qwen_base_url,
+                        max_concurrent=settings.qwen_max_concurrent,
+                        semaphore=asyncio.Semaphore(settings.qwen_max_concurrent),
+                    )
+                )
 
         logger.info(
             "[PIPELINE] ModelPool initialised (path=%s) with %d models: %s",
@@ -204,6 +236,14 @@ class ModelPool:
             ", ".join(f"{e.model}({e.max_concurrent})" for e in entries),
         )
         return ModelPool(entries)
+
+
+# Module-level convenience wrapper around ModelPool._get_lock().  Importing
+# this name (e.g. in tests) does NOT create the underlying asyncio.Lock —
+# the lock is only constructed on first call, which must happen inside an
+# event loop.
+def _get_lock() -> asyncio.Lock:
+    return ModelPool._get_lock()
 
 
 @dataclass(frozen=True)
@@ -360,7 +400,8 @@ async def _collect_ranked_works(
             if not all_candidates and attempt < max_attempts - 1:
                 logger.warning(
                     "[PIPELINE] All connectors returned 0 candidates (attempt %d/%d), retrying",
-                    attempt + 1, max_attempts,
+                    attempt + 1,
+                    max_attempts,
                 )
                 continue
 
@@ -402,8 +443,7 @@ def _estimate_papers_tokens(
     ]
     fixed_cost = budget.estimate_messages(messages)
     paper_cost = sum(
-        budget.estimate_text(DeepXivAgent.paper_snippet(p))
-        for p in papers
+        budget.estimate_text(DeepXivAgent.paper_snippet(p)) for p in papers
     )
     return fixed_cost + paper_cost
 
@@ -472,7 +512,10 @@ async def _batched_select_papers(
     snippets = [DeepXivAgent.paper_snippet(p, budget) for p in paper_dicts]
     fixed_messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"Research Question: {theme_description}\n\nPapers:\n"},
+        {
+            "role": "user",
+            "content": f"Research Question: {theme_description}\n\nPapers:\n",
+        },
     ]
     batches = budget.pack_items(
         snippets,
@@ -485,7 +528,8 @@ async def _batched_select_papers(
         # Single batch — direct call, no index adjustment needed
         with timer.stage("select_papers(single_batch)"):
             return await agent.select_papers(
-                paper_dicts, theme_description,
+                paper_dicts,
+                theme_description,
                 max_select=requested_final,
                 system_prompt=system_prompt,
             )
@@ -493,7 +537,9 @@ async def _batched_select_papers(
     # Multiple batches — call per batch, adjust indices, merge
     logger.info(
         "[PIPELINE] Batching %d papers into %d calls (context=%dK)",
-        len(paper_dicts), len(batches), context_tokens // 1000,
+        len(paper_dicts),
+        len(batches),
+        context_tokens // 1000,
     )
     merged: dict[int, dict[str, Any]] = {}  # original_index -> result
     offset = 0  # running index into original paper_dicts
@@ -508,25 +554,29 @@ async def _batched_select_papers(
             continue
 
         per_batch_select = max(1, requested_final // len(batches) + 2)
-        with timer.stage(f"select_papers(batch_{batch_idx+1}/{len(batches)})"):
+        with timer.stage(f"select_papers(batch_{batch_idx + 1}/{len(batches)})"):
             try:
                 batch_results = await agent.select_papers(
-                    batch_papers, theme_description,
+                    batch_papers,
+                    theme_description,
                     max_select=per_batch_select,
                     system_prompt=system_prompt,
                 )
-            except (DeepXivAgentError, Exception) as exc:
+            except (DeepXivAgentError, Exception):
                 # Retry once
                 try:
                     batch_results = await agent.select_papers(
-                        batch_papers, theme_description,
+                        batch_papers,
+                        theme_description,
                         max_select=per_batch_select,
                         system_prompt=system_prompt,
                     )
                 except (DeepXivAgentError, Exception) as retry_exc:
                     logger.error(
                         "[PIPELINE] Batch %d/%d DROPPED (retry also failed): %s",
-                        batch_idx + 1, len(batches), retry_exc,
+                        batch_idx + 1,
+                        len(batches),
+                        retry_exc,
                     )
                     dropped_batches += 1
                     continue
@@ -535,7 +585,11 @@ async def _batched_select_papers(
         batch_offset = offset - batch_size
         for item in batch_results:
             batch_local_idx = item.get("index")
-            if not isinstance(batch_local_idx, int) or batch_local_idx >= batch_size:
+            if (
+                not isinstance(batch_local_idx, int)
+                or batch_local_idx >= batch_size
+                or batch_local_idx < 0
+            ):
                 continue
             orig_idx = batch_offset + batch_local_idx
             item["index"] = orig_idx
@@ -551,7 +605,8 @@ async def _batched_select_papers(
     if dropped_batches:
         logger.warning(
             "[PIPELINE] Batched selection dropped %d/%d batches",
-            dropped_batches, len(batches),
+            dropped_batches,
+            len(batches),
         )
 
     return list(merged.values())
@@ -602,7 +657,9 @@ async def run_retrieval(
     try:
         ranked, _, _ = await _collect_ranked_works(theme, storage, resolved)
         works = storage.replace_theme_results(theme.id, ranked)
-        logger.info("Retrieval complete: %d works saved for theme %s", len(works), theme.id)
+        logger.info(
+            "Retrieval complete: %d works saved for theme %s", len(works), theme.id
+        )
         return works
     except Exception:
         logger.exception("Retrieval failed for theme %s", theme.id)
@@ -633,11 +690,15 @@ async def run_query_pipeline(
     logger.info(
         "[PIPELINE] === Query pipeline started === "
         "final_limit=%s agent_candidate_limit=%s coarse_pool_limit=%s",
-        final_limit, agent_candidate_limit, coarse_pool_limit,
+        final_limit,
+        agent_candidate_limit,
+        coarse_pool_limit,
     )
 
     with pipeline_timer.stage("parse_theme"):
-        theme = parse_theme(document_text)
+        # parse_theme may make a sync HTTP LLM call (up to 30s) internally;
+        # run it in a thread so it does not block the event loop.
+        theme = await asyncio.to_thread(parse_theme, document_text)
     logger.info(
         "[PIPELINE] Theme parsed in %.2fs: id=%s queries=%d",
         time.monotonic() - pipeline_start,
@@ -649,14 +710,20 @@ async def run_query_pipeline(
     with pipeline_timer.stage("retrieval"):
         try:
             async with asyncio.timeout(resolved.retrieval_total_timeout_seconds):
-                ranked, total_retrieved, total_after_dedup = await _collect_ranked_works(
+                (
+                    ranked,
+                    total_retrieved,
+                    total_after_dedup,
+                ) = await _collect_ranked_works(
                     theme,
                     storage,
                     resolved,
                 )
             logger.info(
                 "[PIPELINE] Retrieval done: raw=%d dedup=%d ranked=%d",
-                total_retrieved, total_after_dedup, len(ranked),
+                total_retrieved,
+                total_after_dedup,
+                len(ranked),
             )
         except Exception as retrieval_exc:
             logger.exception(
@@ -697,9 +764,7 @@ async def run_query_pipeline(
 
     # Use compressed summary for Agent if available, otherwise full document text
     theme_description = (
-        theme.compressed_summary
-        if theme.compressed_summary
-        else theme.document_text
+        theme.compressed_summary if theme.compressed_summary else theme.document_text
     )
 
     # Build paper dicts for the agent
@@ -738,13 +803,18 @@ async def run_query_pipeline(
                     try:
                         entry = await pool.acquire(timeout=5.0)
                     except RuntimeError:
-                        logger.warning("[PIPELINE] ModelPool exhausted, using deterministic fallback")
+                        logger.warning(
+                            "[PIPELINE] ModelPool exhausted, using deterministic fallback"
+                        )
                         break
 
                     logger.info(
                         "[PIPELINE] Attempt %d/%d: acquired %s/%s (cooldown=%s)",
-                        attempt + 1, max_attempts,
-                        entry.backend, entry.model, entry.in_cooldown,
+                        attempt + 1,
+                        max_attempts,
+                        entry.backend,
+                        entry.model,
+                        entry.in_cooldown,
                     )
 
                     context_tokens = _get_model_context_tokens(entry, resolved)
@@ -763,7 +833,9 @@ async def run_query_pipeline(
                     )
                     try:
                         selection_results = await _batched_select_papers(
-                            agent, paper_dicts, theme_description,
+                            agent,
+                            paper_dicts,
+                            theme_description,
                             system_prompt=system_prompt,
                             context_tokens=context_tokens,
                             requested_final=requested_final,
@@ -772,7 +844,8 @@ async def run_query_pipeline(
                         pool.release(entry, success=True)
                         logger.info(
                             "[PIPELINE] %s/%s SUCCEEDED, selected=%d",
-                            entry.backend, entry.model,
+                            entry.backend,
+                            entry.model,
                             len(selection_results) if selection_results else 0,
                         )
                         break
@@ -781,7 +854,8 @@ async def run_query_pipeline(
                         pool.release(entry, success=False)
                         logger.warning(
                             "[PIPELINE] %s/%s FAILED: %s",
-                            entry.backend, entry.model,
+                            entry.backend,
+                            entry.model,
                             exc,
                         )
                     finally:
@@ -832,6 +906,8 @@ async def run_query_pipeline(
         )
 
     scored, selected = _collect_selection_works(selection_results, agent_candidates)
+    # Ensure fallback/supplement picks are truly top-scored, not LLM output order.
+    scored.sort(key=lambda w: w.agent_score, reverse=True)
 
     if not selected:
         logger.warning("[PIPELINE] Agent selected nothing; using top-scored fallback")
@@ -844,7 +920,9 @@ async def run_query_pipeline(
         if fill_count > 0:
             logger.info(
                 "[PIPELINE] Agent selected %d < final_limit=%d; supplementing %d from scored",
-                len(selected), requested_final, fill_count,
+                len(selected),
+                requested_final,
+                fill_count,
             )
             selected = selected + fill[:fill_count]
 
@@ -877,7 +955,7 @@ async def run_retrieval_for_document(
     settings: Settings | None = None,
 ) -> tuple[Theme, list[Work]]:
     """Convenience: parse a document into a Theme, then run the broad retrieval pipeline."""
-    theme = parse_theme(document_text)
+    theme = await asyncio.to_thread(parse_theme, document_text)
     storage.save_theme(theme)
 
     works = await run_retrieval(theme, storage, settings=settings)
