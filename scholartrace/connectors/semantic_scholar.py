@@ -9,6 +9,7 @@ import httpx
 
 from scholartrace.config import Settings
 from scholartrace.connectors.base import BaseConnector
+from scholartrace.connectors.base import _MAX_RETRY_TOTAL_SECONDS
 from scholartrace.models.schemas import RawCandidate, SourceName
 
 logger = logging.getLogger(__name__)
@@ -100,8 +101,14 @@ class SemanticScholarConnector(BaseConnector):
         """Make a request with multi-key rotation and exponential backoff on 429."""
         n_keys = len(self._keys) if self._keys else 1
         max_attempts = _MAX_RETRIES * n_keys
+        # Match the shared connector retry budget so a large key pool cannot
+        # multiply the sleep chain past the fan-out connector timeout.
+        total_slept = 0.0
 
         for attempt in range(max_attempts):
+            if total_slept >= _MAX_RETRY_TOTAL_SECONDS:
+                logger.error("S2 retry budget exhausted for %s", path)
+                break
             headers = self._next_headers()
             try:
                 resp = await self._client.get(path, params=params, headers=headers)
@@ -114,6 +121,7 @@ class SemanticScholarConnector(BaseConnector):
                         attempt + 1,
                         max_attempts,
                     )
+                    total_slept += backoff
                     await asyncio.sleep(backoff)
                     continue
                 resp.raise_for_status()
@@ -127,6 +135,7 @@ class SemanticScholarConnector(BaseConnector):
                         attempt + 1,
                         max_attempts,
                     )
+                    total_slept += backoff
                     await asyncio.sleep(backoff)
                     continue
                 raise
@@ -138,6 +147,7 @@ class SemanticScholarConnector(BaseConnector):
                     attempt + 1,
                     max_attempts,
                 )
+                total_slept += backoff
                 await asyncio.sleep(backoff)
                 continue
 
