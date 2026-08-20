@@ -34,6 +34,14 @@ def _reset_runtime_budgets():
     asyncio.run(runtime_limits.budget_manager.reset())
 
 
+@pytest.fixture(autouse=True)
+def _offline_settings(monkeypatch: pytest.MonkeyPatch):
+    """Keep tests offline: no .env API keys, no REST auth."""
+    monkeypatch.setenv("SCHOLARTRACE_BIGMODEL_API_KEY", "")
+    monkeypatch.setenv("SCHOLARTRACE_DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("SCHOLARTRACE_ACCESS_TOKEN", "")
+
+
 @pytest.fixture
 def client():
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -45,6 +53,7 @@ def client():
         test_settings = Settings(
             data_dir=os.path.join(tmpdir, "data"),
             db_path=db_path,
+            access_token="",
         )
         test_settings.data_dir.mkdir(parents=True, exist_ok=True)
 
