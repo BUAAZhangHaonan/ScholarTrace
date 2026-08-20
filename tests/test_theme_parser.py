@@ -1,4 +1,16 @@
+import pytest
+
+from scholartrace.config import get_settings
 from scholartrace.services.theme_parser import parse_theme
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_compression(monkeypatch: pytest.MonkeyPatch):
+    """Force the heuristic parser: a .env API key must not trigger real LLM calls."""
+    monkeypatch.setenv("SCHOLARTRACE_BIGMODEL_API_KEY", "")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def test_parse_theme_extracts_topics():
