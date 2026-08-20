@@ -26,7 +26,11 @@ def test_rest_and_mcp_cached_fulltext_payloads_match():
         import scholartrace.api.mcp_server as mcp_module
         from scholartrace.config import Settings
 
-        settings = Settings(data_dir=os.path.join(tmpdir, "data"), db_path=db_path)
+        settings = Settings(
+            data_dir=os.path.join(tmpdir, "data"),
+            db_path=db_path,
+            access_token="contract-test-token",
+        )
         settings.data_dir.mkdir(parents=True, exist_ok=True)
 
         rest_module._storage = storage
@@ -34,7 +38,9 @@ def test_rest_and_mcp_cached_fulltext_payloads_match():
         mcp_module.set_storage(storage)
         asyncio.run(runtime_limits.budget_manager.reset())
 
-        rest_payload = TestClient(app).get(f"/papers/{work.id}/fulltext").json()
+        client = TestClient(app)
+        client.headers.update({"Authorization": f"Bearer {settings.access_token}"})
+        rest_payload = client.get(f"/papers/{work.id}/fulltext").json()
         mcp_payload = json.loads(
             asyncio.run(mcp_module.read(work.id, depth="fulltext_status"))
         )["fulltext_status"]
