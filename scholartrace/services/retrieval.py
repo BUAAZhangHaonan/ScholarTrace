@@ -896,12 +896,25 @@ async def run_query_pipeline(
             fallback_top_k=resolved.deepxiv_agent_fallback_top_k,
         )
         try:
-            selection_results = await fallback_agent.rerank_papers(
+            fallback_rerank = await fallback_agent.rerank_papers(
                 paper_dicts,
                 theme_description,
             )
         finally:
             await fallback_agent.close()
+        # rerank_papers() returns {index, selected, agent_score, agent_rank,
+        # agent_rationale}; the pipeline consumes select_papers()-shaped dicts.
+        selection_results = [
+            {
+                "index": item["index"],
+                "selected": bool(item.get("selected")),
+                "final_rank": rank,
+                "relevance": float(item.get("agent_score", 0) or 0),
+                "reason": item.get("agent_rationale", ""),
+            }
+            for rank, item in enumerate(fallback_rerank, start=1)
+            if isinstance(item.get("index"), int)
+        ]
 
     if not selection_results:
         saved = storage.replace_theme_results(theme.id, [])
