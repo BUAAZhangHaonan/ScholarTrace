@@ -131,7 +131,7 @@ class SemanticScholarConnector(BaseConnector):
                     continue
                 raise
             except httpx.TimeoutException:
-                backoff = _BASE_BACKOFF * (2 ** attempt)
+                backoff = _BASE_BACKOFF * (2**attempt)
                 logger.warning(
                     "S2 timeout, retrying in %.1fs (attempt %d/%d)",
                     backoff,
@@ -167,7 +167,9 @@ class SemanticScholarConnector(BaseConnector):
         doi: str | None = None
         raw_doi = ext.get("DOI")
         if raw_doi:
-            doi = raw_doi if raw_doi.startswith("http") else f"https://doi.org/{raw_doi}"
+            doi = (
+                raw_doi if raw_doi.startswith("http") else f"https://doi.org/{raw_doi}"
+            )
 
         pdf_url: str | None = None
         oa_pdf = paper.get("openAccessPdf")
@@ -182,7 +184,7 @@ class SemanticScholarConnector(BaseConnector):
             abstract=paper.get("abstract") or None,
             doi=doi,
             arxiv_id=ext.get("ArXiv"),
-            s2_id=str(paper.get("paperId", "")) or None,
+            s2_id=str(pid) if (pid := paper.get("paperId")) else None,
             dblp_key=ext.get("DBLP"),
             source=SourceName.SEMANTIC_SCHOLAR,
             citation_count=paper.get("citationCount", 0),

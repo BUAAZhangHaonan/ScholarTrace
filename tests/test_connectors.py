@@ -77,9 +77,7 @@ class TestOpenAlexConnector:
                         "a": [2],
                         "test": [3],
                     },
-                    "locations": [
-                        {"source": {"display_name": "Nature"}}
-                    ],
+                    "locations": [{"source": {"display_name": "Nature"}}],
                     "open_access": {"oa_url": "https://oa.example.com/paper.pdf"},
                     "type": "article",
                 },
@@ -156,8 +154,7 @@ class TestOpenAlexConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: OpenAlexConnector):
         body = {"meta": {"next_cursor": None}, "results": []}
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("obscure query")
         assert results == []
@@ -181,14 +178,21 @@ class TestOpenAlexConnector:
             "meta": {"next_cursor": None},
             "results": [
                 {"id": "W1", "title": None, "doi": None},
-                {"id": "W2", "title": "Valid", "doi": None,
-                 "publication_year": 2024, "cited_by_count": 0,
-                 "authorships": [], "abstract_inverted_index": None,
-                 "locations": [], "open_access": None, "type": "article"},
+                {
+                    "id": "W2",
+                    "title": "Valid",
+                    "doi": None,
+                    "publication_year": 2024,
+                    "cited_by_count": 0,
+                    "authorships": [],
+                    "abstract_inverted_index": None,
+                    "locations": [],
+                    "open_access": None,
+                    "type": "article",
+                },
             ],
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert len(results) == 1
         assert results[0].title == "Valid"
@@ -212,8 +216,7 @@ class TestOpenAlexConnector:
                 },
             ],
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results[0].doi == "https://doi.org/10.1234/test"
 
@@ -236,8 +239,7 @@ class TestOpenAlexConnector:
                 },
             ],
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results[0].doi == "https://doi.org/10.1234/test"
 
@@ -295,22 +297,25 @@ class TestArxivConnector:
 
     @pytest.mark.asyncio
     async def test_search_single_page(self, connector: ArxivConnector):
-        xml = _arxiv_xml([
-            _arxiv_entry(
-                title="Deep Learning",
-                summary="Abstract here.",
-                arxiv_id="2301.12345v1",
-                published="2023-06-01T00:00:00Z",
-                authors=["Alice", "Bob"],
-                doi="10.1234/arxiv",
-                pdf_url="https://arxiv.org/pdf/2301.12345v1",
-            )
-        ])
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(text=xml))
+        xml = _arxiv_xml(
+            [
+                _arxiv_entry(
+                    title="Deep Learning",
+                    summary="Abstract here.",
+                    arxiv_id="2301.12345v1",
+                    published="2023-06-01T00:00:00Z",
+                    authors=["Alice", "Bob"],
+                    doi="10.1234/arxiv",
+                    pdf_url="https://arxiv.org/pdf/2301.12345v1",
+                )
+            ]
+        )
+        connector._client.get = AsyncMock(return_value=_mock_response(text=xml))
 
         # Patch sleep to avoid delay in tests
-        with patch("scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock):
+        with patch(
+            "scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock
+        ):
             results = await connector.search("deep learning", max_results=10)
 
         assert len(results) == 1
@@ -328,18 +333,22 @@ class TestArxivConnector:
     async def test_search_pagination(self, connector: ArxivConnector):
         # Fill the first page so pagination continues (_PAGE_SIZE=200)
         from scholartrace.connectors.arxiv import _PAGE_SIZE
-        page1_entries = [_arxiv_entry(
-            title=f"P1-{i}", arxiv_id=f"2301.{i:05d}v1") for i in range(_PAGE_SIZE)]
+
+        page1_entries = [
+            _arxiv_entry(title=f"P1-{i}", arxiv_id=f"2301.{i:05d}v1")
+            for i in range(_PAGE_SIZE)
+        ]
         page1_xml = _arxiv_xml(page1_entries)
-        page2_xml = _arxiv_xml(
-            [_arxiv_entry(title="Paper 2", arxiv_id="2301.99999v1")])
+        page2_xml = _arxiv_xml([_arxiv_entry(title="Paper 2", arxiv_id="2301.99999v1")])
         connector._client.get = AsyncMock(
             side_effect=[
                 _mock_response(text=page1_xml),
                 _mock_response(text=page2_xml),
             ]
         )
-        with patch("scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock):
+        with patch(
+            "scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock
+        ):
             results = await connector.search("test", max_results=_PAGE_SIZE + 10)
 
         assert len(results) == _PAGE_SIZE + 1
@@ -349,34 +358,35 @@ class TestArxivConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: ArxivConnector):
         xml = _arxiv_xml([])
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(text=xml))
+        connector._client.get = AsyncMock(return_value=_mock_response(text=xml))
         results = await connector.search("obscure")
         assert results == []
 
     @pytest.mark.asyncio
     async def test_arxiv_id_strips_version(self, connector: ArxivConnector):
         xml = _arxiv_xml([_arxiv_entry(arxiv_id="2403.00123v2")])
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(text=xml))
-        with patch("scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock):
+        connector._client.get = AsyncMock(return_value=_mock_response(text=xml))
+        with patch(
+            "scholartrace.connectors.arxiv.asyncio.sleep", new_callable=AsyncMock
+        ):
             results = await connector.search("test", max_results=10)
         assert results[0].arxiv_id == "2403.00123"
 
     @pytest.mark.asyncio
     async def test_missing_title_skipped(self, connector: ArxivConnector):
         # Create an entry with empty title
-        xml = _arxiv_xml([
-            "<entry>"
-            "<id>http://arxiv.org/abs/2301.99999v1</id>"
-            "<title></title>"
-            "<summary>Abstract</summary>"
-            "<published>2023-01-01T00:00:00Z</published>"
-            "<author><name>Test</name></author>"
-            "</entry>"
-        ])
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(text=xml))
+        xml = _arxiv_xml(
+            [
+                "<entry>"
+                "<id>http://arxiv.org/abs/2301.99999v1</id>"
+                "<title></title>"
+                "<summary>Abstract</summary>"
+                "<published>2023-01-01T00:00:00Z</published>"
+                "<author><name>Test</name></author>"
+                "</entry>"
+            ]
+        )
+        connector._client.get = AsyncMock(return_value=_mock_response(text=xml))
         results = await connector.search("test")
         assert results == []
 
@@ -417,8 +427,7 @@ class TestSemanticScholarConnector:
                 }
             ],
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("test query", max_results=10)
 
@@ -443,16 +452,26 @@ class TestSemanticScholarConnector:
             "total": 2,
             "next": 1,
             "data": [
-                {"paperId": "p1", "title": "Page 1", "year": 2023,
-                 "authors": [], "externalIds": {}},
+                {
+                    "paperId": "p1",
+                    "title": "Page 1",
+                    "year": 2023,
+                    "authors": [],
+                    "externalIds": {},
+                },
             ],
         }
         page2 = {
             "total": 2,
             "next": None,
             "data": [
-                {"paperId": "p2", "title": "Page 2", "year": 2024,
-                 "authors": [], "externalIds": {}},
+                {
+                    "paperId": "p2",
+                    "title": "Page 2",
+                    "year": 2024,
+                    "authors": [],
+                    "externalIds": {},
+                },
             ],
         }
         connector._client.get = AsyncMock(
@@ -469,8 +488,7 @@ class TestSemanticScholarConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: SemanticScholarConnector):
         body = {"total": 0, "next": None, "data": []}
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("obscure")
         assert results == []
 
@@ -480,12 +498,15 @@ class TestSemanticScholarConnector:
             "total": 1,
             "next": None,
             "data": [
-                {"paperId": "p1", "title": "Sparse Paper",
-                 "authors": [], "externalIds": {}},
+                {
+                    "paperId": "p1",
+                    "title": "Sparse Paper",
+                    "authors": [],
+                    "externalIds": {},
+                },
             ],
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert len(results) == 1
         r = results[0]
@@ -532,8 +553,7 @@ class TestDblpConnector:
                 }
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("database", max_results=10)
 
@@ -570,8 +590,7 @@ class TestDblpConnector:
                 }
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("solo")
         assert len(results) == 1
@@ -585,9 +604,14 @@ class TestDblpConnector:
                     "@total": 2,
                     "@sent": 1,
                     "hit": [
-                        {"info": {"title": "Page 1", "year": "2023",
-                                  "authors": {"author": {"text": "A"}},
-                                  "key": "k1"}},
+                        {
+                            "info": {
+                                "title": "Page 1",
+                                "year": "2023",
+                                "authors": {"author": {"text": "A"}},
+                                "key": "k1",
+                            }
+                        },
                     ],
                 }
             }
@@ -598,9 +622,14 @@ class TestDblpConnector:
                     "@total": 2,
                     "@sent": 1,
                     "hit": [
-                        {"info": {"title": "Page 2", "year": "2024",
-                                  "authors": {"author": {"text": "B"}},
-                                  "key": "k2"}},
+                        {
+                            "info": {
+                                "title": "Page 2",
+                                "year": "2024",
+                                "authors": {"author": {"text": "B"}},
+                                "key": "k2",
+                            }
+                        },
                     ],
                 }
             }
@@ -619,8 +648,7 @@ class TestDblpConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: DblpConnector):
         body = {"result": {"hits": {"@total": 0, "@sent": 0, "hit": []}}}
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("obscure")
         assert results == []
 
@@ -637,8 +665,7 @@ class TestDblpConnector:
                 }
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results == []
 
@@ -667,8 +694,7 @@ class TestOpenReviewConnector:
                 }
             ]
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("test", max_results=10)
 
@@ -684,9 +710,13 @@ class TestOpenReviewConnector:
     @pytest.mark.asyncio
     async def test_search_pagination(self, connector: OpenReviewConnector):
         from scholartrace.connectors.openreview import _PAGE_SIZE
+
         page1_notes = [
-            {"id": f"n1-{i}", "forum": f"f1-{i}",
-             "content": {"title": {"value": f"Page 1 Note {i}"}}}
+            {
+                "id": f"n1-{i}",
+                "forum": f"f1-{i}",
+                "content": {"title": {"value": f"Page 1 Note {i}"}},
+            }
             for i in range(_PAGE_SIZE)
         ]
         page1 = {"notes": page1_notes}
@@ -713,8 +743,7 @@ class TestOpenReviewConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: OpenReviewConnector):
         body = {"notes": []}
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("obscure")
         assert results == []
 
@@ -732,8 +761,7 @@ class TestOpenReviewConnector:
                 }
             ]
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results[0].authors == ["Single Author"]
 
@@ -750,8 +778,7 @@ class TestOpenReviewConnector:
                 }
             ]
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results == []
 
@@ -769,8 +796,7 @@ class TestOpenReviewConnector:
                 }
             ]
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results[0].venue == "ICLR 2024"
 
@@ -803,8 +829,7 @@ class TestCrossrefConnector:
                 ],
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
 
         results = await connector.search("test", max_results=10)
 
@@ -861,8 +886,7 @@ class TestCrossrefConnector:
     @pytest.mark.asyncio
     async def test_empty_results(self, connector: CrossrefConnector):
         body = {"message": {"next-cursor": None, "items": []}}
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("obscure")
         assert results == []
 
@@ -882,8 +906,7 @@ class TestCrossrefConnector:
                 ],
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results[0].year == 2023
 
@@ -903,8 +926,7 @@ class TestCrossrefConnector:
                 ],
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert "<jats:" not in results[0].abstract
         assert "Abstract" in results[0].abstract
@@ -919,7 +941,77 @@ class TestCrossrefConnector:
                 ],
             }
         }
-        connector._client.get = AsyncMock(
-            return_value=_mock_response(json_body=body))
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
         results = await connector.search("test")
         assert results == []
+
+
+class TestDblpSingleHitAndVenue:
+    @pytest.fixture()
+    def connector(self):
+        return DblpConnector(settings=_settings())
+
+    @pytest.mark.asyncio
+    async def test_single_hit_is_dict_not_list(self, connector: DblpConnector):
+        """DBLP returns `hit` as a dict when there is exactly one result."""
+        body = {
+            "result": {
+                "hits": {
+                    "@total": 1,
+                    "@sent": 1,
+                    "hit": {
+                        "info": {
+                            "title": "Only One Paper",
+                            "authors": {"author": {"text": "Solo"}},
+                            "year": "2023",
+                            "venue": "VLDB",
+                            "doi": "10.1/only",
+                            "key": "journals/vldb/only2023",
+                        }
+                    },
+                }
+            }
+        }
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
+
+        results = await connector.search("only", max_results=10)
+
+        assert len(results) == 1
+        assert results[0].title == "Only One Paper"
+        assert results[0].venue == "VLDB"
+
+    def test_venue_list_normalized_to_first(self):
+        info = {
+            "title": "Venue List Paper",
+            "authors": {"author": {"text": "A"}},
+            "year": "2024",
+            "venue": ["CoRR", "NeurIPS"],
+        }
+        r = DblpConnector._parse_info(info)
+        assert r is not None
+        assert r.venue == "CoRR"
+
+
+class TestSemanticScholarNullPaperId:
+    @pytest.fixture()
+    def connector(self):
+        return SemanticScholarConnector(settings=_settings())
+
+    @pytest.mark.asyncio
+    async def test_null_paper_id_stays_none(self, connector):
+        body = {
+            "total": 1,
+            "next": None,
+            "data": [
+                {
+                    "paperId": None,
+                    "title": "No ID Paper",
+                    "authors": [],
+                    "externalIds": {},
+                },
+            ],
+        }
+        connector._client.get = AsyncMock(return_value=_mock_response(json_body=body))
+        results = await connector.search("test")
+        assert len(results) == 1
+        assert results[0].s2_id is None

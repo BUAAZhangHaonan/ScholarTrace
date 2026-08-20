@@ -54,6 +54,9 @@ class DblpConnector(BaseConnector):
                 break
 
             hits = hits_info.get("hit", [])
+            # Single-result responses return a dict instead of a list.
+            if isinstance(hits, dict):
+                hits = [hits]
             if not hits:
                 break
 
@@ -103,11 +106,16 @@ class DblpConnector(BaseConnector):
         dblp_key = info.get("key") or None
         url = info.get("url") or None
 
+        # Venue can be a list (e.g. journal + conference names); keep the first.
+        venue = info.get("venue")
+        if isinstance(venue, list):
+            venue = venue[0] if venue else None
+
         return RawCandidate(
             title=title,
             authors=authors,
             year=year,
-            venue=info.get("venue") or None,
+            venue=venue,
             doi=doi,
             dblp_key=dblp_key,
             source=SourceName.DBLP,
