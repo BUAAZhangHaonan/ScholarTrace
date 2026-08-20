@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Sequence
@@ -62,21 +63,43 @@ GOOD_VENUE_KEYWORDS: tuple[str, ...] = (
 ARXIV_NAMES: set[str] = {"arxiv", "corr", "coRR"}
 
 
+def _venue_tokens(venue: str) -> set[str]:
+    """Normalize a venue name to a word-token set (lowercase, punctuation dropped)."""
+    return set(re.sub(r"[^\w\s]", " ", venue.lower()).split())
+
+
 def _venue_score(venue: str | None) -> float:
-    """Tiered venue scoring."""
+    """Tiered venue scoring.
+
+    Exact/normalized token match against the top-tier set scores full marks;
+    bare substring keyword matches are downweighted (0.5x) because strings
+    like "arXiv preprint presented at CVPR" are not a CVPR publication.
+    """
     if venue is None:
         return 0.3
     v_lower = venue.lower().strip()
     if not v_lower:
         return 0.3
-    # Top-tier: exact match (ignoring case)
-    if v_lower in TOP_TIER_VENUES:
+    tokens = _venue_tokens(venue)
+    is_arxiv_like = bool(tokens & ARXIV_NAMES) or "preprint" in tokens
+    # A workshop/symposium mention is not the main conference
+    is_satellite = bool(tokens & {"workshop", "symposium"})
+    # Top-tier: exact/normalized match, unless it is a preprint or workshop mention
+    if (
+        not is_arxiv_like
+        and not is_satellite
+        and (v_lower in TOP_TIER_VENUES or tokens & TOP_TIER_VENUES)
+    ):
         return 1.0
-    # Good venues: keyword match or arXiv
+    # arXiv / preprint mentions get the arXiv tier, not conference credit
+    if is_arxiv_like:
+        return 0.7
+    # Good venues: whole-word keyword match
+    if tokens & set(GOOD_VENUE_KEYWORDS):
+        return 0.7
+    # Downweighted fallback: substring keyword match only
     if any(kw in v_lower for kw in GOOD_VENUE_KEYWORDS):
-        return 0.7
-    if any(arxiv in v_lower for arxiv in ARXIV_NAMES):
-        return 0.7
+        return 0.35
     # Everything else
     return 0.5
 
@@ -129,7 +152,7 @@ def _relevance_scores(works: Sequence[Work], theme: Theme) -> list[float]:
     theme_vec = tfidf_matrix[0:1]
     scores: list[float] = []
     for i in range(len(works)):
-        paper_vec = tfidf_matrix[i + 1: i + 2]
+        paper_vec = tfidf_matrix[i + 1 : i + 2]
         sim = cosine_similarity(theme_vec, paper_vec)[0][0]
         # Clip to [0, 1]
         scores.append(float(np.clip(sim, 0.0, 1.0)))
@@ -137,13 +160,15 @@ def _relevance_scores(works: Sequence[Work], theme: Theme) -> list[float]:
     return scores
 
 
-def _recency_score(year: int | None, current_year: int = 2026) -> float:
+def _recency_score(year: int | None, current_year: int | None = None) -> float:
     """Exponential decay with ~1.5 year half-life, stronger recency preference.
 
     Scoring guide (current_year=2026):
       2026: 1.00   2025: 0.65   2024: 0.42   2023: 0.27
       2022: 0.18   2021: 0.12   2020: 0.08   older: <0.05
     """
+    if current_year is None:
+        current_year = datetime.now().year
     if year is None:
         return 0.0
     if year > current_year:
@@ -151,9 +176,7 @@ def _recency_score(year: int | None, current_year: int = 2026) -> float:
     return math.exp(-0.43 * (current_year - year))
 
 
-def _influence_score(
-    citation_count: int, max_citation_count: int
-) -> float:
+def _influence_score(citation_count: int, max_citation_count: int) -> float:
     """Log-normalized citations."""
     if citation_count == 0:
         return 0.0
@@ -174,13 +197,15 @@ def _staleness_penalty(
     year: int | None,
     influence_score: float,
     *,
-    current_year: int = 2026,
+    current_year: int | None = None,
 ) -> float:
     """Softly penalize older low-impact papers without hard date cutoffs.
 
     No penalty is applied for papers published within the most recent 2 years.
     For older papers, stronger influence mitigates the penalty.
     """
+    if current_year is None:
+        current_year = datetime.now().year
     if year is None:
         return 0.0
 

@@ -63,11 +63,19 @@ class TestScoreRanges:
         ]
         result = rank_papers(works, _theme(["deep learning transformers"]))
         for w in result:
-            assert 0.0 <= w.relevance_score <= 1.0, f"relevance out of range: {w.relevance_score}"
-            assert 0.0 <= w.recency_score <= 1.0, f"recency out of range: {w.recency_score}"
-            assert 0.0 <= w.influence_score <= 1.0, f"influence out of range: {w.influence_score}"
+            assert 0.0 <= w.relevance_score <= 1.0, (
+                f"relevance out of range: {w.relevance_score}"
+            )
+            assert 0.0 <= w.recency_score <= 1.0, (
+                f"recency out of range: {w.recency_score}"
+            )
+            assert 0.0 <= w.influence_score <= 1.0, (
+                f"influence out of range: {w.influence_score}"
+            )
             assert 0.0 <= w.venue_score <= 1.0, f"venue out of range: {w.venue_score}"
-            assert 0.0 <= w.composite_score <= 1.0, f"composite out of range: {w.composite_score}"
+            assert 0.0 <= w.composite_score <= 1.0, (
+                f"composite out of range: {w.composite_score}"
+            )
 
 
 class TestCompositeIsWeightedSum:
@@ -112,8 +120,14 @@ class TestRelevanceBoost:
 
     def test_higher_relevance_ranks_higher(self):
         works = [
-            _work(title="Unrelated Physics Paper", abstract="We study quantum entanglement."),
-            _work(title="Deep Learning for NLP", abstract="We train transformers for language."),
+            _work(
+                title="Unrelated Physics Paper",
+                abstract="We study quantum entanglement.",
+            ),
+            _work(
+                title="Deep Learning for NLP",
+                abstract="We train transformers for language.",
+            ),
         ]
         result = rank_papers(works, _theme(["deep learning language transformers"]))
         # The NLP paper should rank first
@@ -135,7 +149,12 @@ class TestRelevanceBoost:
             works,
             _theme(
                 queries=["model OR qwen OR multimodal benchmark survey"],
-                topics=["rlhf", "sycophancy", "affective hallucination", "emotional support"],
+                topics=[
+                    "rlhf",
+                    "sycophancy",
+                    "affective hallucination",
+                    "emotional support",
+                ],
             ),
         )
         assert result[0].title == "RLHF Sycophancy in Emotional Support Dialogues"
@@ -218,7 +237,10 @@ class TestSourceAgreementBoost:
         }
         works = [
             _work(title="Single Source", source_provenance=["openalex"]),
-            _work(title="Triple Source", source_provenance=["openalex", "arxiv", "semantic_solar"]),
+            _work(
+                title="Triple Source",
+                source_provenance=["openalex", "arxiv", "semantic_solar"],
+            ),
         ]
         result = rank_papers(works, _theme(), weights=weights)
         assert result[0].title == "Triple Source"
@@ -285,3 +307,29 @@ class TestMissingFields:
         w = _work(title="", abstract=None)
         result = rank_papers([w], _theme(["some query"]))
         assert result[0].relevance_score == 0.0
+
+
+class TestVenueScoringRefinement:
+    """Venue scoring: exact/normalized full-name match vs preprint mentions."""
+
+    def test_full_proceedings_name_top_tier(self):
+        from scholartrace.services.ranking import _venue_score
+
+        assert _venue_score("Proceedings of the IEEE/CVPR") == 1.0
+
+    def test_arxiv_preprint_at_cvpr_not_top_tier(self):
+        from scholartrace.services.ranking import _venue_score
+
+        assert _venue_score("arXiv preprint presented at CVPR") == 0.7
+
+    def test_exact_short_name_still_full(self):
+        from scholartrace.services.ranking import _venue_score
+
+        assert _venue_score("NeurIPS") == 1.0
+
+    def test_substring_only_keyword_downweighted(self):
+        from scholartrace.services.ranking import _venue_score
+
+        # "conferencelet" contains "conference" as substring but not as a word
+        # substring-only fallback is downweighted (0.5x of 0.7)
+        assert _venue_score("conferencelet review") == 0.35
