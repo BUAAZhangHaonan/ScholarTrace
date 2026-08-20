@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -17,6 +18,7 @@ _NS = {"atom": "http://www.w3.org/2005/Atom"}
 _ARXIV_NS = "http://arxiv.org/schemas/atom"
 _PAGE_SIZE = 200
 _DELAY_SECONDS = 3
+_MIN_REQUEST_INTERVAL_SECONDS = 3.0
 
 
 class ArxivConnector(BaseConnector):
@@ -30,6 +32,23 @@ class ArxivConnector(BaseConnector):
             base_url="https://export.arxiv.org/api",
             timeout=60.0,
         )
+        # arXiv asks for >=3s between requests from the same source.
+        self._request_lock = asyncio.Lock()
+        self._last_request_at: float | None = None
+
+    async def _throttled_get(self, params: dict[str, Any]) -> httpx.Response:
+        """GET /query with a per-connector minimum interval between requests."""
+        async with self._request_lock:
+            if self._last_request_at is not None:
+                elapsed = time.monotonic() - self._last_request_at
+                wait = _MIN_REQUEST_INTERVAL_SECONDS - elapsed
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            resp = await self._http_get_with_retry(
+                self._client, "/query", params=params
+            )
+            self._last_request_at = time.monotonic()
+        return resp
 
     # ------------------------------------------------------------------
     # Public API
@@ -47,7 +66,7 @@ class ArxivConnector(BaseConnector):
                 "start": start,
                 "max_results": page_size,
             }
-            resp = await self._http_get_with_retry(self._client, "/query", params=params)
+            resp = await self._throttled_get(params)
 
             entries = _parse_atom_entries(resp.text)
             if not entries:

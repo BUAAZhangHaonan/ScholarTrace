@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -12,6 +15,23 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_RETRIES = 2
 _DEFAULT_BASE_BACKOFF = 1.0
+# Hard cap on total time spent sleeping across the whole retry chain.
+_MAX_RETRY_TOTAL_SECONDS = 60.0
+
+
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    """Parse a Retry-After header (delta-seconds or HTTP-date) into seconds."""
+    value = resp.headers.get("retry-after")
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        target = parsedate_to_datetime(value)
+        return max(0.0, (target - datetime.now(tz=timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
 
 
 class BaseConnector(ABC):
@@ -45,39 +65,68 @@ class BaseConnector(ABC):
         """Make an HTTP GET with automatic retry on transient errors.
 
         Retries on: 429 (rate limit), 5xx (server error), httpx.TimeoutException.
-        Uses exponential backoff between retries.
+        Uses exponential backoff, honoring Retry-After when present
+        (waiting max(retry_after, exponential backoff)). The total sleep time
+        across the whole chain is capped at _MAX_RETRY_TOTAL_SECONDS; past the
+        cap the last error is raised instead of sleeping further.
         """
+        started_at = time.monotonic()
+
+        def _over_budget(backoff: float) -> bool:
+            return (time.monotonic() - started_at) + backoff > _MAX_RETRY_TOTAL_SECONDS
+
         for attempt in range(max_retries + 1):
             try:
                 resp = await client.get(path, params=params, headers=headers)
                 if resp.status_code == 429 and attempt < max_retries:
-                    backoff = base_backoff * (2 ** attempt)
+                    backoff = base_backoff * (2**attempt)
+                    retry_after = _retry_after_seconds(resp)
+                    if retry_after is not None:
+                        backoff = max(backoff, retry_after)
                     logger.warning(
                         "%s rate limited (429), retrying in %.1fs (attempt %d/%d)",
-                        self.source_name, backoff, attempt + 1, max_retries + 1,
+                        self.source_name,
+                        backoff,
+                        attempt + 1,
+                        max_retries + 1,
                     )
+                    if _over_budget(backoff):
+                        resp.raise_for_status()
                     await asyncio.sleep(backoff)
                     continue
                 resp.raise_for_status()
                 return resp
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in {500, 502, 503, 504} and attempt < max_retries:
-                    backoff = base_backoff * (2 ** attempt)
+                if (
+                    exc.response.status_code in {500, 502, 503, 504}
+                    and attempt < max_retries
+                ):
+                    backoff = base_backoff * (2**attempt)
                     logger.warning(
                         "%s server error (%d), retrying in %.1fs (attempt %d/%d)",
-                        self.source_name, exc.response.status_code,
-                        backoff, attempt + 1, max_retries + 1,
+                        self.source_name,
+                        exc.response.status_code,
+                        backoff,
+                        attempt + 1,
+                        max_retries + 1,
                     )
+                    if _over_budget(backoff):
+                        raise
                     await asyncio.sleep(backoff)
                     continue
                 raise
             except httpx.TimeoutException:
                 if attempt < max_retries:
-                    backoff = base_backoff * (2 ** attempt)
+                    backoff = base_backoff * (2**attempt)
                     logger.warning(
                         "%s timeout, retrying in %.1fs (attempt %d/%d)",
-                        self.source_name, backoff, attempt + 1, max_retries + 1,
+                        self.source_name,
+                        backoff,
+                        attempt + 1,
+                        max_retries + 1,
                     )
+                    if _over_budget(backoff):
+                        raise
                     await asyncio.sleep(backoff)
                     continue
                 raise
