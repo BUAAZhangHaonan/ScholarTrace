@@ -123,6 +123,8 @@ async def test_query_returns_reranked_papers_with_pipeline_counts():
             total_agent_candidates=20,
             total_final=3,
             works=fake_works,
+            status="success",
+            errors=[],
         )
 
     with patch(
@@ -175,6 +177,8 @@ async def test_query_passes_explicit_limits_to_pipeline():
             total_agent_candidates=7,
             total_final=0,
             works=[],
+            status="success",
+            errors=[],
         )
 
     with patch(
@@ -197,7 +201,8 @@ async def test_query_passes_explicit_limits_to_pipeline():
 
 
 @pytest.mark.asyncio
-async def test_query_returns_query_failed_when_agent_rerank_fails():
+async def test_query_returns_internal_error_when_pipeline_raises():
+    """The pipeline never raises by contract; if it does, safe_tool nets it."""
     from scholartrace.api.mcp_server import query
     from scholartrace.services.retrieval import QueryPipelineRuntimeError
 
@@ -212,9 +217,8 @@ async def test_query_returns_query_failed_when_agent_rerank_fails():
         result_str = await query("Some theme document text")
 
     result = json.loads(result_str)
-    assert result["error"]["code"] == "query_failed"
+    assert result["error"]["code"] == "internal_error"
     assert result["error"]["retryable"] is True
-    assert "Agent reranking failed" in result["error"]["message"]
 
 
 @pytest.mark.asyncio
