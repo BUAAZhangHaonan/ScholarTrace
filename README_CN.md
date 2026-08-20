@@ -139,13 +139,57 @@ ModelPool LLM 重排（多模型故障转移，总超时 180s）
 
 ## 部署
 
-### tmux（推荐）
+### systemd（生产推荐）
+
+```bash
+# 复制 unit 模板到 systemd 目录（需要 sudo）
+sudo cp scripts/scholartrace-mcp.service /etc/systemd/system/
+sudo systemctl daemon-reload
+
+# 启用开机自启 + 立即启动
+sudo systemctl enable --now scholartrace-mcp.service
+
+# 检查状态
+systemctl status scholartrace-mcp.service
+journalctl -u scholartrace-mcp.service -f
+```
+
+unit 文件已包含安全加固（`NoNewPrivileges`、`ProtectSystem=full`、`ProtectKernelTunables` 等），且通过 `.env` 文件加载密钥（`chmod 600 .env`）。
+
+### 防火墙放行（如启用了 ufw）
+
+```bash
+sudo ufw allow 8001/tcp
+```
+
+### 局域网访问
+
+服务监听 `0.0.0.0:8001`。用 `hostname -I` 查询部署机的局域网 IP，替换下面 `<server-ip>`：
+
+```json
+{
+  "mcpServers": {
+    "scholartrace": {
+      "url": "http://<server-ip>:8001/sse",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+标准 MCP SSE 客户端（Claude Desktop / Cline）的 `GET /sse` 握手已放行，POST 工具调用仍需 Bearer。
+
+### tmux（开发调试）
 
 根目录脚本自动处理 `.env` 加载、传输默认值和错误检查。
 
-### systemd
-
-参考 `scripts/scholartrace-mcp.service`。密钥放在 `/etc/scholartrace/scholartrace.env`。
+```bash
+./run_scholartrace_mcp_sse.sh        # 启动
+./status_scholartrace_mcp_sse.sh     # 查看状态
+./stop_scholartrace_mcp_sse.sh       # 停止
+```
 
 ### stdio（仅调试）
 
