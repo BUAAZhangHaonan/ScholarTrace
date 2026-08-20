@@ -32,7 +32,7 @@ from scholartrace.api.security import (
 )
 from scholartrace.config import Settings, get_settings
 from scholartrace.jobs.manager import JobManager
-from scholartrace.models.schemas import RetrievalJob, Theme
+from scholartrace.models.schemas import RetrievalJob, Theme, Work
 from scholartrace.services import runtime_limits
 from scholartrace.services.storage import StorageService
 from scholartrace.services.theme_parser import parse_theme
@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Application instance
 # ---------------------------------------------------------------------------
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -68,6 +69,9 @@ def _get_storage() -> StorageService:
         _settings = get_settings()
         _settings.data_dir.mkdir(parents=True, exist_ok=True)
         _storage = StorageService(_settings.db_path)
+        stale = _storage.fail_stale_jobs()
+        if stale:
+            logger.warning("Marked %d stale job(s) as failed after restart", stale)
         _storage.init_db()
     return _storage
 
@@ -163,7 +167,9 @@ async def create_retrieval_job(
             runtime_limits.RETRIEVAL_JOB_POLICY,
             _client_budget_key(request),
         ):
-            job, created = job_manager.create_or_get_active_job(theme_id, return_created=True)
+            job, created = job_manager.create_or_get_active_job(
+                theme_id, return_created=True
+            )
     except runtime_limits.RateLimitExceeded as exc:
         raise HTTPException(
             status_code=429,
@@ -186,7 +192,7 @@ async def create_retrieval_job(
         try:
             job_manager.start_job(job_id)
             works = await run_retrieval(theme, storage, settings)
-            job_manager.complete_job(job_id, len(works))
+            job_manager.complete_job(job_id, len(works), theme_id=theme_id, works=works)
         except Exception as exc:
             logger.exception("Background retrieval failed for job %s", job_id)
             job_manager.fail_job(job_id, str(exc))
@@ -223,7 +229,9 @@ def list_papers(
     theme = storage.get_theme(theme_id)
     if theme is None:
         raise HTTPException(status_code=404, detail="Theme not found")
-    return public_work_list_payload(storage.list_works_by_theme(theme_id, limit, offset))
+    return public_work_list_payload(
+        storage.list_works_by_theme(theme_id, limit, offset)
+    )
 
 
 @app.get("/papers/{paper_id}", response_model=dict[str, Any])
@@ -296,8 +304,7 @@ def export_theme(
         return theme_export_json_payload(theme, works)
 
     if format == "markdown":
-        theme_excerpt = theme.document_text[:
-                                            80] if theme.document_text else theme.id
+        theme_excerpt = theme.document_text[:80] if theme.document_text else theme.id
         lines: list[str] = []
         lines.append(f"# ScholarTrace Report: {theme_excerpt}")
         lines.append("")
@@ -305,8 +312,7 @@ def export_theme(
         lines.append("")
         for idx, w in enumerate(works, start=1):
             lines.append(f"### {idx}. {w.title or 'Untitled'}")
-            lines.append(
-                f"- Authors: {', '.join(w.authors) if w.authors else 'N/A'}")
+            lines.append(f"- Authors: {', '.join(w.authors) if w.authors else 'N/A'}")
             lines.append(f"- Year: {w.year or 'N/A'}")
             lines.append(f"- Venue: {w.venue or 'N/A'}")
             lines.append(f"- Score: {w.composite_score:.4f}")
@@ -334,6 +340,7 @@ def _get_deepxiv_rest() -> Any:
     global _deepxiv_connector_rest
     if _deepxiv_connector_rest is None:
         from scholartrace.connectors.deepxiv_connector import DeepXivConnector
+
         _deepxiv_connector_rest = DeepXivConnector(settings=_get_settings())
     return _deepxiv_connector_rest
 
@@ -344,6 +351,7 @@ def _get_deepxiv_agent_rest() -> Any:
     if _deepxiv_agent_rest is None:
         s = _get_settings()
         from scholartrace.deepxiv.agent import DeepXivAgent
+
         _deepxiv_agent_rest = DeepXivAgent(
             api_key=s.bigmodel_api_key,
             base_url=s.bigmodel_base_url,
@@ -398,7 +406,9 @@ async def deepxiv_paper_summary(arxiv_id: str) -> dict:
     brief = await connector.get_paper_brief(arxiv_id)
 
     if head is None and brief is None:
-        raise HTTPException(status_code=404, detail=f"Paper {arxiv_id} not found on DeepXiv")
+        raise HTTPException(
+            status_code=404, detail=f"Paper {arxiv_id} not found on DeepXiv"
+        )
 
     return deepxiv_summary_payload(arxiv_id, head, brief)
 
@@ -410,7 +420,9 @@ async def deepxiv_paper_fulltext(arxiv_id: str) -> dict:
     text = await connector.get_fulltext(arxiv_id)
 
     if text is None:
-        raise HTTPException(status_code=404, detail=f"Full text not available for {arxiv_id}")
+        raise HTTPException(
+            status_code=404, detail=f"Full text not available for {arxiv_id}"
+        )
 
     return {"arxiv_id": arxiv_id, "fulltext": text, "length": len(text)}
 

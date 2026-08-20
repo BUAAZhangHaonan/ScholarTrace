@@ -77,6 +77,9 @@ def _get_storage() -> StorageService:
         settings = get_settings()
         _storage = StorageService(db_path=settings.db_path)
         _storage.init_db()
+        stale = _storage.fail_stale_jobs()
+        if stale:
+            logger.warning("Marked %d stale job(s) as failed after restart", stale)
     return _storage
 
 
@@ -102,7 +105,9 @@ def safe_tool(func):
         except runtime_limits.RateLimitExceeded:
             # Should not reach here for query() (uses semaphore), but
             # keep as safety net for other tools (read, etc.)
-            return tool_error_json("busy", "Server is busy, please retry shortly", retryable=True)
+            return tool_error_json(
+                "busy", "Server is busy, please retry shortly", retryable=True
+            )
         except Exception:
             logger.exception("MCP tool %s failed", func.__name__)
             return tool_error_json(
@@ -128,7 +133,9 @@ def _theme_scoped_paper_id(theme_id: str, work_id: str) -> str:
     return f"{theme_id}:{work_id}"
 
 
-def _resolve_public_paper_id(storage: StorageService, paper_id: str) -> tuple[str | None, Any | None]:
+def _resolve_public_paper_id(
+    storage: StorageService, paper_id: str
+) -> tuple[str | None, Any | None]:
     if ":" in paper_id:
         theme_id, work_id = paper_id.split(":", 1)
         work = storage.get_work(work_id)
@@ -180,7 +187,9 @@ def _query_paper_payload(
     }
 
 
-def _summary_payload(paper_id: str, work: Any, fulltext_payload: dict[str, Any]) -> dict[str, Any]:
+def _summary_payload(
+    paper_id: str, work: Any, fulltext_payload: dict[str, Any]
+) -> dict[str, Any]:
     payload = public_work_payload(work)
     payload["paper_id"] = paper_id
     payload.pop("id")
@@ -190,7 +199,9 @@ def _summary_payload(paper_id: str, work: Any, fulltext_payload: dict[str, Any])
     return payload
 
 
-def _fulltext_message(fulltext_payload: dict[str, Any], *, attempted_acquire: bool) -> str | None:
+def _fulltext_message(
+    fulltext_payload: dict[str, Any], *, attempted_acquire: bool
+) -> str | None:
     if fulltext_payload.get("parsed_text"):
         return None
     if attempted_acquire:
@@ -218,7 +229,9 @@ async def query(
     doc_preview = theme_document[:80].replace("\n", " ")
     logger.info(
         "[MCP] query() called: doc=%r... final=%d agent_limit=%d",
-        doc_preview, final_limit, agent_candidate_limit,
+        doc_preview,
+        final_limit,
+        agent_candidate_limit,
     )
 
     mcp_timer = PipelineTimer("mcp_query")
@@ -242,6 +255,7 @@ async def query(
 
         with mcp_timer.stage("build_payload"):
             from scholartrace.services.fulltext import read_cached_fulltext
+
             papers = [
                 _query_paper_payload(
                     result.theme.id,
@@ -255,7 +269,8 @@ async def query(
     mcp_timer.log_summary()
     logger.info(
         "[MCP] query() done in %.2fs: %d papers returned",
-        _time.monotonic() - req_start, len(papers),
+        _time.monotonic() - req_start,
+        len(papers),
     )
 
     payload = {
@@ -356,7 +371,9 @@ async def read(
             "arxiv_id": work.arxiv_id,
         }
         if available:
-            payload["evidence"] = deepxiv_summary_payload(work.arxiv_id, metadata, brief)
+            payload["evidence"] = deepxiv_summary_payload(
+                work.arxiv_id, metadata, brief
+            )
         else:
             payload["reason"] = "No DeepXiv evidence is available for this paper."
         return json.dumps(payload, ensure_ascii=False)

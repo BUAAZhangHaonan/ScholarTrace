@@ -44,21 +44,45 @@ class StorageService:
 
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = str(db_path)
+        self._wal_initialized = False
 
     # ------------------------------------------------------------------
     # Connection helpers
     # ------------------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
+        # Belt-and-suspenders: ensure WAL is set even if a caller bypasses
+        # init_db().  _ensure_wal_mode() short-circuits after the first run,
+        # so this is a single bool check on the hot path.
+        if not self._wal_initialized:
+            self._ensure_wal_mode()
         conn = sqlite3.connect(
             self.db_path,
             check_same_thread=False,
             timeout=30,
         )
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        # NOTE: journal_mode=WAL is a persistent, database-level setting and
+        # was previously re-executed on every connection.  We set it once per
+        # StorageService instance via _ensure_wal_mode() instead — see
+        # init_db() / __init__().
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
+
+    def _ensure_wal_mode(self) -> None:
+        """Set the database's journal mode to WAL exactly once per instance.
+
+        WAL mode persists in the database file itself, so re-issuing the
+        pragma on every connection is wasted work on the hot read path.
+        """
+        if self._wal_initialized:
+            return
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        finally:
+            conn.close()
+        self._wal_initialized = True
 
     def _get_conn(self) -> sqlite3.Connection:
         """Compatibility helper for tests and low-level inspection."""
@@ -85,6 +109,7 @@ class StorageService:
     # Schema
     # ------------------------------------------------------------------
     def init_db(self) -> None:
+        self._ensure_wal_mode()
         with self.transaction() as conn:
             conn.executescript(
                 """
@@ -211,8 +236,7 @@ class StorageService:
 
     def _ensure_work_columns(self, conn: sqlite3.Connection) -> None:
         columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(works)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(works)").fetchall()
         }
         additions = [
             ("agent_score", "ALTER TABLE works ADD COLUMN agent_score REAL DEFAULT 0"),
@@ -229,10 +253,16 @@ class StorageService:
             for row in conn.execute("PRAGMA table_info(theme_works)").fetchall()
         }
         additions = [
-            ("composite_score", "ALTER TABLE theme_works ADD COLUMN composite_score REAL"),
+            (
+                "composite_score",
+                "ALTER TABLE theme_works ADD COLUMN composite_score REAL",
+            ),
             ("agent_score", "ALTER TABLE theme_works ADD COLUMN agent_score REAL"),
             ("agent_rank", "ALTER TABLE theme_works ADD COLUMN agent_rank INTEGER"),
-            ("agent_rationale", "ALTER TABLE theme_works ADD COLUMN agent_rationale TEXT"),
+            (
+                "agent_rationale",
+                "ALTER TABLE theme_works ADD COLUMN agent_rationale TEXT",
+            ),
         ]
         for column, statement in additions:
             if column not in columns:
@@ -309,7 +339,9 @@ class StorageService:
         return current
 
     @staticmethod
-    def _best_access_status(current: AccessStatus, incoming: AccessStatus) -> AccessStatus:
+    def _best_access_status(
+        current: AccessStatus, incoming: AccessStatus
+    ) -> AccessStatus:
         if ACCESS_STATUS_PRIORITY[incoming] > ACCESS_STATUS_PRIORITY[current]:
             return incoming
         return current
@@ -340,7 +372,9 @@ class StorageService:
             agent_rank=row["agent_rank"],
             agent_rationale=row["agent_rationale"],
             fulltext_available=bool(row["fulltext_available"]),
-            access_status=AccessStatus(row["access_status"] or AccessStatus.UNKNOWN.value),
+            access_status=AccessStatus(
+                row["access_status"] or AccessStatus.UNKNOWN.value
+            ),
             source_provenance=self._json_to_list(row["source_provenance"]),
             citation_count=row["citation_count"] or 0,
             reference_count=row["reference_count"] or 0,
@@ -360,7 +394,9 @@ class StorageService:
             local_path=row["local_path"],
             sha256=row["sha256"],
             license=row["license"],
-            access_status=AccessStatus(row["access_status"] or AccessStatus.UNKNOWN.value),
+            access_status=AccessStatus(
+                row["access_status"] or AccessStatus.UNKNOWN.value
+            ),
             created_at=self._str_to_dt(row["created_at"]) or datetime.utcnow(),
         )
 
@@ -418,7 +454,9 @@ class StorageService:
     def _work_identifier_count(self, work: Work) -> int:
         return sum(1 for field in WORK_IDENTIFIER_FIELDS if getattr(work, field))
 
-    def _find_work_ids_by_identifiers(self, conn: sqlite3.Connection, work: Work) -> set[str]:
+    def _find_work_ids_by_identifiers(
+        self, conn: sqlite3.Connection, work: Work
+    ) -> set[str]:
         work_ids: set[str] = set()
         for field in WORK_IDENTIFIER_FIELDS:
             value = getattr(work, field)
@@ -457,7 +495,9 @@ class StorageService:
             work.id,
         )
 
-    def _choose_canonical_work(self, conn: sqlite3.Connection, works: list[Work]) -> Work:
+    def _choose_canonical_work(
+        self, conn: sqlite3.Connection, works: list[Work]
+    ) -> Work:
         return min(works, key=lambda work: self._canonical_sort_key(conn, work))
 
     def _merge_work_models(self, current: Work, incoming: Work) -> Work:
@@ -477,8 +517,12 @@ class StorageService:
         merged.influence_score = incoming.influence_score or merged.influence_score
         merged.venue_score = incoming.venue_score or merged.venue_score
         merged.composite_score = incoming.composite_score or merged.composite_score
-        merged.fulltext_available = merged.fulltext_available or incoming.fulltext_available
-        merged.access_status = self._best_access_status(merged.access_status, incoming.access_status)
+        merged.fulltext_available = (
+            merged.fulltext_available or incoming.fulltext_available
+        )
+        merged.access_status = self._best_access_status(
+            merged.access_status, incoming.access_status
+        )
         merged.source_provenance = self._merge_lists(
             merged.source_provenance,
             incoming.source_provenance,
@@ -723,11 +767,15 @@ class StorageService:
             report["works_removed"] += 1
 
         self._write_work_row(conn, merged)
-        report["artifacts_deduped"] += self._dedupe_artifacts_for_work(conn, canonical.id)
+        report["artifacts_deduped"] += self._dedupe_artifacts_for_work(
+            conn, canonical.id
+        )
         report["sections_deduped"] += self._dedupe_sections_for_work(conn, canonical.id)
         return report
 
-    def _find_duplicate_work_clusters(self, conn: sqlite3.Connection) -> list[list[str]]:
+    def _find_duplicate_work_clusters(
+        self, conn: sqlite3.Connection
+    ) -> list[list[str]]:
         rows = conn.execute(
             """
             SELECT id, doi, arxiv_id, openalex_id, s2_id, dblp_key, openreview_id
@@ -822,7 +870,9 @@ class StorageService:
             conn.execute("SELECT * FROM works WHERE id = ?", (work_id,)).fetchone()
             for work_id in existing_ids
         ]
-        existing_works = [self._row_to_work(row) for row in existing_rows if row is not None]
+        existing_works = [
+            self._row_to_work(row) for row in existing_rows if row is not None
+        ]
         canonical = self._choose_canonical_work(conn, existing_works)
         merged = canonical.model_copy(deep=True)
         for existing in existing_works:
@@ -831,7 +881,9 @@ class StorageService:
         merged.id = canonical.id
         merged.created_at = canonical.created_at
 
-        duplicates = [existing for existing in existing_works if existing.id != canonical.id]
+        duplicates = [
+            existing for existing in existing_works if existing.id != canonical.id
+        ]
         for duplicate in duplicates:
             self._move_work_associations(conn, duplicate.id, canonical.id)
             conn.execute("DELETE FROM works WHERE id = ?", (duplicate.id,))
@@ -844,7 +896,9 @@ class StorageService:
     def get_work(self, work_id: str) -> Work | None:
         conn = self._connect()
         try:
-            row = conn.execute("SELECT * FROM works WHERE id = ?", (work_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM works WHERE id = ?", (work_id,)
+            ).fetchone()
             return self._row_to_work(row) if row is not None else None
         finally:
             conn.close()
@@ -852,7 +906,9 @@ class StorageService:
     def _get_work_by_field(self, field: str, value: str) -> Work | None:
         conn = self._connect()
         try:
-            row = conn.execute(f"SELECT * FROM works WHERE {field} = ?", (value,)).fetchone()
+            row = conn.execute(
+                f"SELECT * FROM works WHERE {field} = ?", (value,)
+            ).fetchone()
             return self._row_to_work(row) if row is not None else None
         finally:
             conn.close()
@@ -869,7 +925,9 @@ class StorageService:
     def get_work_by_openalex_id(self, openalex_id: str) -> Work | None:
         return self._get_work_by_field("openalex_id", openalex_id)
 
-    def list_works_by_theme(self, theme_id: str, limit: int = 50, offset: int = 0) -> list[Work]:
+    def list_works_by_theme(
+        self, theme_id: str, limit: int = 50, offset: int = 0
+    ) -> list[Work]:
         conn = self._connect()
         try:
             rows = conn.execute(
@@ -915,27 +973,35 @@ class StorageService:
         finally:
             conn.close()
 
-    def replace_theme_results(self, theme_id: str, works: list[Work]) -> list[Work]:
-        with self.transaction(immediate=True) as conn:
-            saved_works = [self.save_work(work, conn=conn) for work in works]
-            conn.execute("DELETE FROM theme_works WHERE theme_id = ?", (theme_id,))
-            for rank_order, work in enumerate(saved_works, start=1):
-                self.link_theme_work(
-                    theme_id,
-                    work.id,
-                    rank_order,
-                    composite_score=work.composite_score,
-                    agent_score=work.agent_score,
-                    agent_rank=work.agent_rank,
-                    agent_rationale=work.agent_rationale,
-                    conn=conn,
-                )
-        return self.list_works_by_theme(theme_id, limit=len(saved_works))
+    def replace_theme_results(
+        self, theme_id: str, works: list[Work], conn: sqlite3.Connection | None = None
+    ) -> list[Work]:
+        if conn is None:
+            with self.transaction(immediate=True) as tx:
+                saved_works = self.replace_theme_results(theme_id, works, conn=tx)
+            return self.list_works_by_theme(theme_id, limit=len(saved_works))
+
+        saved_works = [self.save_work(work, conn=conn) for work in works]
+        conn.execute("DELETE FROM theme_works WHERE theme_id = ?", (theme_id,))
+        for rank_order, work in enumerate(saved_works, start=1):
+            self.link_theme_work(
+                theme_id,
+                work.id,
+                rank_order,
+                composite_score=work.composite_score,
+                agent_score=work.agent_score,
+                agent_rank=work.agent_rank,
+                agent_rationale=work.agent_rationale,
+                conn=conn,
+            )
+        return saved_works
 
     # ------------------------------------------------------------------
     # Artifact CRUD
     # ------------------------------------------------------------------
-    def save_artifact(self, artifact: Artifact, conn: sqlite3.Connection | None = None) -> Artifact:
+    def save_artifact(
+        self, artifact: Artifact, conn: sqlite3.Connection | None = None
+    ) -> Artifact:
         if conn is None:
             with self.transaction() as tx:
                 return self.save_artifact(artifact, conn=tx)
@@ -973,7 +1039,9 @@ class StorageService:
     def get_artifacts_by_work(self, work_id: str) -> list[Artifact]:
         conn = self._connect()
         try:
-            rows = conn.execute("SELECT * FROM artifacts WHERE work_id = ?", (work_id,)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM artifacts WHERE work_id = ?", (work_id,)
+            ).fetchall()
             return [self._row_to_artifact(row) for row in rows]
         finally:
             conn.close()
@@ -981,7 +1049,9 @@ class StorageService:
     # ------------------------------------------------------------------
     # Section CRUD
     # ------------------------------------------------------------------
-    def save_section(self, section: Section, conn: sqlite3.Connection | None = None) -> Section:
+    def save_section(
+        self, section: Section, conn: sqlite3.Connection | None = None
+    ) -> Section:
         if conn is None:
             with self.transaction() as tx:
                 return self.save_section(section, conn=tx)
@@ -1060,7 +1130,9 @@ class StorageService:
     def get_theme(self, theme_id: str) -> Theme | None:
         conn = self._connect()
         try:
-            row = conn.execute("SELECT * FROM themes WHERE id = ?", (theme_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM themes WHERE id = ?", (theme_id,)
+            ).fetchone()
             return self._row_to_theme(row) if row is not None else None
         finally:
             conn.close()
@@ -1068,7 +1140,9 @@ class StorageService:
     # ------------------------------------------------------------------
     # Job CRUD
     # ------------------------------------------------------------------
-    def save_job(self, job: RetrievalJob, conn: sqlite3.Connection | None = None) -> RetrievalJob:
+    def save_job(
+        self, job: RetrievalJob, conn: sqlite3.Connection | None = None
+    ) -> RetrievalJob:
         if conn is None:
             with self.transaction(immediate=True) as tx:
                 return self.save_job(job, conn=tx)
@@ -1148,22 +1222,76 @@ class StorageService:
         finally:
             conn.close()
 
-    def update_job_status(self, job_id: str, status: JobStatus | str, **kwargs) -> None:
+    def fail_stale_jobs(self, conn: sqlite3.Connection | None = None) -> int:
+        """Mark leftover pending/running jobs as failed (e.g. after a restart)."""
+        if conn is None:
+            with self.transaction(immediate=True) as tx:
+                return self.fail_stale_jobs(conn=tx)
+
+        cursor = conn.execute(
+            """
+            UPDATE jobs
+            SET status = ?,
+                error_message = 'interrupted by service restart',
+                updated_at = ?
+            WHERE status IN (?, ?)
+            """,
+            (
+                JobStatus.FAILED.value,
+                self._dt_to_str(datetime.utcnow()),
+                JobStatus.PENDING.value,
+                JobStatus.RUNNING.value,
+            ),
+        )
+        return cursor.rowcount
+
+    _JOB_UPDATE_COLUMNS = frozenset(
+        {
+            "query_count",
+            "candidate_count",
+            "result_count",
+            "error_message",
+            "completed_at",
+        }
+    )
+
+    def update_job_status(
+        self,
+        job_id: str,
+        status: JobStatus | str,
+        conn: sqlite3.Connection | None = None,
+        **kwargs,
+    ) -> None:
         normalized_status = status.value if isinstance(status, JobStatus) else status
-        with self.transaction(immediate=True) as conn:
-            sets: list[str] = ["status = ?", "updated_at = ?"]
-            vals: list = [normalized_status, self._dt_to_str(datetime.utcnow())]
-            for key, value in kwargs.items():
-                sets.append(f"{key} = ?")
-                if key == "completed_at" and isinstance(value, datetime):
-                    vals.append(self._dt_to_str(value))
-                else:
-                    vals.append(value)
-            vals.append(job_id)
-            conn.execute(
-                f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?",
-                vals,
-            )
+        for key in kwargs:
+            if key not in self._JOB_UPDATE_COLUMNS:
+                raise ValueError(f"Invalid job update column: {key}")
+        if conn is not None:
+            self._update_job_status(conn, job_id, normalized_status, **kwargs)
+            return
+        with self.transaction(immediate=True) as tx:
+            self._update_job_status(tx, job_id, normalized_status, **kwargs)
+
+    def _update_job_status(
+        self,
+        conn: sqlite3.Connection,
+        job_id: str,
+        normalized_status: str,
+        **kwargs,
+    ) -> None:
+        sets: list[str] = ["status = ?", "updated_at = ?"]
+        vals: list = [normalized_status, self._dt_to_str(datetime.utcnow())]
+        for key, value in kwargs.items():
+            sets.append(f"{key} = ?")
+            if key == "completed_at" and isinstance(value, datetime):
+                vals.append(self._dt_to_str(value))
+            else:
+                vals.append(value)
+        vals.append(job_id)
+        conn.execute(
+            f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?",
+            vals,
+        )
 
     # ------------------------------------------------------------------
     # Full-text state
@@ -1270,7 +1398,9 @@ class StorageService:
             ),
         )
 
-    def get_theme_work_context(self, theme_id: str, work_id: str) -> dict[str, object] | None:
+    def get_theme_work_context(
+        self, theme_id: str, work_id: str
+    ) -> dict[str, object] | None:
         conn = self._connect()
         try:
             row = conn.execute(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -271,7 +270,9 @@ class TestWorkCRUD:
         assert theme_b_works[0].agent_rationale == "Theme B rationale"
         assert theme_b_works[0].agent_rank == 2
 
-    def test_repair_duplicate_logical_works_rewires_records_and_keeps_best_rank(self, storage):
+    def test_repair_duplicate_logical_works_rewires_records_and_keeps_best_rank(
+        self, storage
+    ):
         conn = storage._get_conn()
         conn.execute("DROP INDEX idx_works_doi")
         conn.commit()
@@ -280,7 +281,9 @@ class TestWorkCRUD:
         storage.save_theme(theme)
 
         first = Work(id="work-a", title="A", doi="10.1000/repair")
-        second = Work(id="work-b", title="B", doi="10.1000/repair", arxiv_id="2403.00002")
+        second = Work(
+            id="work-b", title="B", doi="10.1000/repair", arxiv_id="2403.00002"
+        )
         storage.save_work(first)
         with storage.transaction(immediate=True) as tx:
             storage._write_work_row(tx, second)
@@ -399,8 +402,7 @@ class TestThemeCRUD:
         assert fetched is not None
         assert fetched.document_text == "Find papers on transformer architectures."
         assert fetched.parsed_topics == ["transformers", "attention"]
-        assert fetched.parsed_methods == [
-            "self-attention", "positional encoding"]
+        assert fetched.parsed_methods == ["self-attention", "positional encoding"]
         assert fetched.parsed_datasets == ["WMT14", "WMT17"]
         assert fetched.parsed_queries == [
             "transformer architecture",
@@ -484,3 +486,59 @@ class TestJobCRUD:
             (theme.id,),
         ).fetchone()["c"]
         assert count == 1
+
+
+class TestStaleJobRecovery:
+    def test_fail_stale_jobs_marks_pending_and_running(self, storage):
+        jobs = []
+        for status in (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.COMPLETED):
+            theme = Theme(document_text=f"stale theme {status.value}")
+            storage.save_theme(theme)
+            job = RetrievalJob(theme_id=theme.id, status=status)
+            storage.save_job(job)
+            jobs.append(job)
+
+        marked = storage.fail_stale_jobs()
+
+        assert marked == 2
+        for job in jobs[:2]:
+            fetched = storage.get_job(job.id)
+            assert fetched is not None
+            assert fetched.status == JobStatus.FAILED
+            assert fetched.error_message == "interrupted by service restart"
+            assert storage.get_active_job_by_theme(job.theme_id) is None
+        fetched_done = storage.get_job(jobs[2].id)
+        assert fetched_done is not None
+        assert fetched_done.status == JobStatus.COMPLETED
+
+    def test_update_job_status_rejects_unknown_column(self, storage):
+        theme = Theme(document_text="col theme")
+        storage.save_theme(theme)
+        job = RetrievalJob(theme_id=theme.id)
+        storage.save_job(job)
+
+        with pytest.raises(ValueError):
+            storage.update_job_status(
+                job.id, JobStatus.RUNNING, bogus_column="1; DROP TABLE jobs"
+            )
+
+    def test_complete_job_atomic_with_results(self, storage):
+        theme = Theme(document_text="atomic theme")
+        storage.save_theme(theme)
+        job = RetrievalJob(theme_id=theme.id, status=JobStatus.RUNNING)
+        storage.save_job(job)
+
+        work = Work(title="Atomic Paper", theme_ids=[theme.id])
+
+        from scholartrace.jobs.manager import JobManager
+
+        manager = JobManager(storage)
+        manager.complete_job(job.id, 1, theme_id=theme.id, works=[work])
+
+        fetched = storage.get_job(job.id)
+        assert fetched is not None
+        assert fetched.status == JobStatus.COMPLETED
+        assert fetched.result_count == 1
+        results = storage.list_works_by_theme(theme.id)
+        assert len(results) == 1
+        assert results[0].title == "Atomic Paper"
