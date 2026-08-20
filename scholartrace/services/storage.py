@@ -66,7 +66,7 @@ class StorageService:
         # StorageService instance via _ensure_wal_mode() instead — see
         # init_db() / __init__().
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA busy_timeout=30000")
         return conn
 
     def _ensure_wal_mode(self) -> None:
