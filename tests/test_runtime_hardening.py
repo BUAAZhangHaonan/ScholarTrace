@@ -36,6 +36,7 @@ def test_validate_runtime_settings_rejects_remote_mcp_sse_without_token():
 
 
 def test_create_mcp_sse_app_requires_auth_header():
+    """SSE handshake bypasses auth by policy; everything else requires Bearer."""
     from scholartrace.api.mcp_server import create_mcp_sse_app
 
     settings = Settings(
@@ -44,8 +45,13 @@ def test_create_mcp_sse_app_requires_auth_header():
     )
     client = TestClient(create_mcp_sse_app(settings))
 
-    unauth = client.get("/sse")
+    # Non-handshake paths reject unauthenticated requests.
+    unauth = client.get("/missing")
     assert unauth.status_code == 401
+
+    # Tool-call style POSTs to the SSE endpoint also require the token.
+    unauth_post = client.post("/sse")
+    assert unauth_post.status_code == 401
 
     authed = client.get(
         "/missing",
