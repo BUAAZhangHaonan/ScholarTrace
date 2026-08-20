@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -18,7 +17,7 @@ from scholartrace.models.schemas import (
     Theme,
 )
 from scholartrace.services.retrieval import (
-    QueryPipelineConfigurationError,
+    ModelPool,
     run_retrieval,
     run_retrieval_for_document,
     run_query_pipeline,
@@ -103,6 +102,18 @@ def _sample_theme() -> Theme:
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+class _FakeAgentBase:
+    """Static prompt/snippet builders the pipeline calls on the agent class."""
+
+    @staticmethod
+    def build_stage2_prompt(max_select: int) -> str:
+        return f"FAKE STAGE2 PROMPT (max_select={max_select})"
+
+    @staticmethod
+    def paper_snippet(paper: dict, budget=None) -> str:
+        return f"{paper.get('title', '')} {paper.get('abstract', '')}"
 
 
 # ---------------------------------------------------------------------------
@@ -604,10 +615,10 @@ class TestRetrievalPipeline:
                             lambda _s: mock_connectors)
 
         # Make ranking blow up
-        def _boom(*args, **kwargs):
+        async def _boom(*args, **kwargs):
             raise ValueError("ranking exploded")
 
-        monkeypatch.setattr(retrieval_mod, "rank_papers", _boom)
+        monkeypatch.setattr(retrieval_mod, "rank_papers_async", _boom)
 
         with pytest.raises(ValueError, match="ranking exploded"):
             _run(run_retrieval(theme, storage))
@@ -774,34 +785,34 @@ class TestQueryPipeline:
 
         import scholartrace.services.retrieval as retrieval_mod
 
-        class _FakeAgent:
+        class _FakeAgent(_FakeAgentBase):
             def __init__(self, *args, **kwargs):
                 self.closed = False
 
-            async def rerank_papers(self, papers, question):
+            async def select_papers(self, papers, question, *, max_select, system_prompt):
                 assert len(papers) == 3
                 assert question == "query theme"
                 return [
                     {
                         "index": 1,
                         "selected": True,
-                        "agent_score": 9.5,
-                        "agent_rank": 1,
-                        "agent_rationale": "Best fit.",
+                        "final_rank": 1,
+                        "relevance": 9.0,
+                        "reason": "Best fit.",
                     },
                     {
                         "index": 0,
                         "selected": True,
-                        "agent_score": 8.5,
-                        "agent_rank": 2,
-                        "agent_rationale": "Good fit.",
+                        "final_rank": 2,
+                        "relevance": 8.0,
+                        "reason": "Good fit.",
                     },
                     {
                         "index": 2,
                         "selected": False,
-                        "agent_score": 4.0,
-                        "agent_rank": 3,
-                        "agent_rationale": "Weak fit.",
+                        "final_rank": 3,
+                        "relevance": 4.0,
+                        "reason": "Weak fit.",
                     },
                 ]
 
@@ -831,7 +842,8 @@ class TestQueryPipeline:
             "Alignment Paper Alpha",
         ]
         assert result.works[0].agent_rank == 1
-        assert result.works[0].agent_score == 9.5
+        # agent_score = relevance + (10 - final_rank) * 0.5
+        assert result.works[0].agent_score == 9.0 + (10 - 1) * 0.5
         assert result.works[0].agent_rationale == "Best fit."
 
         stored = storage.list_works_by_theme(theme.id, limit=10)
@@ -870,26 +882,26 @@ class TestQueryPipeline:
 
         import scholartrace.services.retrieval as retrieval_mod
 
-        class _FakeAgent:
+        class _FakeAgent(_FakeAgentBase):
             def __init__(self, *args, **kwargs):
                 return None
 
-            async def rerank_papers(self, papers, question):
+            async def select_papers(self, papers, question, *, max_select, system_prompt):
                 assert len(papers) == 2
                 return [
                     {
                         "index": 1,
                         "selected": True,
-                        "agent_score": 9.0,
-                        "agent_rank": 1,
-                        "agent_rationale": "Best fit.",
+                        "final_rank": 1,
+                        "relevance": 9.0,
+                        "reason": "Best fit.",
                     },
                     {
                         "index": 0,
                         "selected": True,
-                        "agent_score": 8.0,
-                        "agent_rank": 2,
-                        "agent_rationale": "Second best.",
+                        "final_rank": 2,
+                        "relevance": 8.0,
+                        "reason": "Second best.",
                     },
                 ]
 
@@ -927,7 +939,7 @@ class TestQueryPipeline:
             document_text="selected query theme",
             parsed_queries=["selected query theme"],
         )
-        settings = Settings(bigmodel_api_key="glm-key", final_limit=5, agent_candidate_limit=3)
+        settings = Settings(bigmodel_api_key="glm-key", final_limit=1, agent_candidate_limit=3)
 
         cands = [
             _make_candidate("Alignment Paper Alpha", doi="10.3/a", openalex_id="W20"),
@@ -945,25 +957,32 @@ class TestQueryPipeline:
 
         import scholartrace.services.retrieval as retrieval_mod
 
-        class _FakeAgent:
+        class _FakeAgent(_FakeAgentBase):
             def __init__(self, *args, **kwargs):
                 return None
 
-            async def rerank_papers(self, papers, question):
+            async def select_papers(self, papers, question, *, max_select, system_prompt):
                 return [
                     {
                         "index": 0,
                         "selected": True,
-                        "agent_score": 9.0,
-                        "agent_rank": 1,
-                        "agent_rationale": "Keep this paper.",
+                        "final_rank": 1,
+                        "relevance": 9.0,
+                        "reason": "Keep this paper.",
                     },
                     {
                         "index": 1,
                         "selected": False,
-                        "agent_score": 8.5,
-                        "agent_rank": 2,
-                        "agent_rationale": "Reject this paper.",
+                        "final_rank": 2,
+                        "relevance": 8.5,
+                        "reason": "Reject this paper.",
+                    },
+                    {
+                        "index": 2,
+                        "selected": False,
+                        "final_rank": 3,
+                        "relevance": 1.0,
+                        "reason": "Reject this paper.",
                     },
                 ]
 
@@ -991,6 +1010,12 @@ class TestQueryPipeline:
             document_text="query without key",
             parsed_queries=["query without key"],
         )
+        # Neutralize .env-provided keys so no real LLM endpoint is contacted.
+        monkeypatch.setenv("SCHOLARTRACE_MODEL_PATH", "default")
+        monkeypatch.setenv("SCHOLARTRACE_DEEPSEEK_API_KEY", "")
+        monkeypatch.setenv("SCHOLARTRACE_QWEN_API_KEY", "")
+        monkeypatch.setenv("SCHOLARTRACE_QWEN_BASE_URL", "")
+        ModelPool.reset()  # drop pool cached from earlier tests
         settings = Settings(bigmodel_api_key="", final_limit=2, agent_candidate_limit=3)
 
         cands = [
@@ -1012,11 +1037,15 @@ class TestQueryPipeline:
         monkeypatch.setattr(retrieval_mod, "_build_connectors", lambda _s: mock_connectors)
         monkeypatch.setattr(retrieval_mod, "parse_theme", lambda doc: theme, raising=False)
 
-        with pytest.raises(
-            QueryPipelineConfigurationError,
-            match="SCHOLARTRACE_BIGMODEL_API_KEY is required",
-        ):
-            _run(run_query_pipeline("query without key", storage, settings=settings))
+        # The pipeline never raises for a missing key: it degrades to the
+        # deterministic fallback and still returns papers.
+        result = _run(run_query_pipeline("query without key", storage, settings=settings))
+
+        assert result.status == "fallback"
+        assert result.total_final == 2
+        assert len(result.works) == 2
+        for work in result.works:
+            assert work.agent_score is not None
 
     def test_run_query_pipeline_degrades_gracefully_when_all_agent_models_fail(
         self,
@@ -1048,11 +1077,14 @@ class TestQueryPipeline:
         import scholartrace.services.retrieval as retrieval_mod
         from scholartrace.deepxiv.agent import DeepXivAgentError
 
-        class _FailingAgent:
+        class _FailingAgent(_FakeAgentBase):
             """LLM agents fail; deterministic fallback (api_key="") succeeds."""
 
             def __init__(self, *args, api_key="", **kwargs):
                 self._api_key = api_key
+
+            async def select_papers(self, papers, question, *, max_select, system_prompt):
+                raise DeepXivAgentError("provider temporary failure")
 
             async def rerank_papers(self, papers, question):
                 if self._api_key:
