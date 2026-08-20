@@ -259,10 +259,6 @@ class QueryPipelineResult:
     errors: list[str] = field(default_factory=list)
 
 
-class QueryPipelineConfigurationError(ValueError):
-    """Raised when the MCP query pipeline lacks required configuration."""
-
-
 class QueryPipelineRuntimeError(RuntimeError):
     """Raised when the MCP query pipeline cannot finish honestly."""
 
@@ -627,7 +623,7 @@ def _collect_selection_works(
         relevance = float(item.get("relevance", 0) or 0)
         final_rank = item.get("final_rank")
         annotated_item = {
-            "agent_score": relevance + (10 - (final_rank or 20)) * 0.5,
+            "agent_score": relevance + (10 - (20 if final_rank is None else final_rank)) * 0.5,
             "agent_rank": final_rank,
             "agent_rationale": item.get("reason", ""),
         }
@@ -744,11 +740,17 @@ async def run_query_pipeline(
             )
 
     total_after_first_stage = len(ranked)
-    coarse_limit = coarse_pool_limit or resolved.target_candidate_pool
+    coarse_limit = (
+        resolved.target_candidate_pool if coarse_pool_limit is None else coarse_pool_limit
+    )
     coarse_pool = ranked[: max(1, coarse_limit)] if ranked else []
-    candidate_limit = agent_candidate_limit or resolved.agent_candidate_limit
+    candidate_limit = (
+        resolved.agent_candidate_limit
+        if agent_candidate_limit is None
+        else agent_candidate_limit
+    )
     agent_candidates = coarse_pool[: max(1, candidate_limit)] if coarse_pool else []
-    requested_final = final_limit or resolved.final_limit
+    requested_final = resolved.final_limit if final_limit is None else final_limit
 
     if not agent_candidates:
         saved = storage.replace_theme_results(theme.id, [])
