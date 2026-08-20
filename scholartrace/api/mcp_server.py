@@ -225,6 +225,12 @@ async def query(
     """Run the full MCP query pipeline and return the final reranked papers."""
     import time as _time
 
+    # Clamp caller-supplied limits to sane bounds.
+    final_limit = min(max(final_limit, 1), 200)
+    agent_candidate_limit = min(max(agent_candidate_limit, 1), 500)
+    if coarse_pool_limit is not None:
+        coarse_pool_limit = max(coarse_pool_limit, 1)
+
     req_start = _time.monotonic()
     doc_preview = theme_document[:80].replace("\n", " ")
     logger.info(
