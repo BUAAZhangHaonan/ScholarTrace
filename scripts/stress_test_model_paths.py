@@ -306,7 +306,7 @@ async def send_query(
 
 async def run_stress_test():
     model_path = os.environ.get("SCHOLARTRACE_MODEL_PATH", "default")
-    print(f"=== ScholarTrace Stress Test ===")
+    print("=== ScholarTrace Stress Test ===")
     print(f"Model path: {model_path}")
     print(f"Target: {SSE_HOST}:{SSE_PORT}")
     print(f"Concurrent queries: {CONCURRENT_QUERIES}")

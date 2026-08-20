@@ -22,7 +22,7 @@ import os
 import sys
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from mcp.client.sse import sse_client
 from mcp.client.session import ClientSession
