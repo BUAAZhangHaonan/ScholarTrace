@@ -18,6 +18,28 @@ from scholartrace.models.schemas import RawCandidate, SourceName
 
 _DEDUP_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dedup")
 
+_DOI_PREFIXES = ("https://doi.org/", "http://doi.org/", "doi.org/")
+
+
+def _normalize_identifier(field: str, value: str | None) -> str | None:
+    """Normalize an identifier for exact-match grouping.
+
+    DOIs are stored inconsistently across sources (bare `10.x/yy` vs
+    `https://doi.org/10.x/yy`, mixed case); strip prefixes, trim and
+    lowercase. Other identifiers only get trimmed.
+    """
+    if not value:
+        return None
+    v = value.strip()
+    if field == "doi":
+        lowered = v.lower()
+        for prefix in _DOI_PREFIXES:
+            if lowered.startswith(prefix):
+                v = v[len(prefix) :]
+                break
+        v = v.strip().lower()
+    return v or None
+
 
 class UnionFind:
     """Disjoint Set Union with path halving and union by rank."""
@@ -125,7 +147,7 @@ def deduplicate_candidates(candidates: list[RawCandidate]) -> list[RawCandidate]
     for field in id_fields:
         index: dict[str, list[int]] = defaultdict(list)
         for i, c in enumerate(candidates):
-            val = getattr(c, field, None)
+            val = _normalize_identifier(field, getattr(c, field, None))
             if val:
                 index[val].append(i)
         for indices in index.values():
@@ -140,34 +162,38 @@ def deduplicate_candidates(candidates: list[RawCandidate]) -> list[RawCandidate]
 
     # Only consider groups that are singletons (not yet merged by IDs)
     singletons = [root for root, members in groups.items() if len(members) == 1]
-    singleton_titles = {
-        root: candidates[root].title.lower() for root in singletons
-    }
+    singleton_titles = {root: candidates[root].title.lower() for root in singletons}
 
-    for ai_pos in range(len(singletons)):
-        a_root = singletons[ai_pos]
-        a_title = singleton_titles[a_root]
-        if not a_title:
-            continue
-        a_year = candidates[a_root].year
-        for bi_pos in range(ai_pos + 1, len(singletons)):
-            b_root = singletons[bi_pos]
-            if uf.find(a_root) == uf.find(b_root):
+    # Fuzzy merge requires the years to be strictly equal (or both None), so
+    # candidates can only ever merge within the same year bucket. Comparing
+    # pairs across buckets is wasted work — bucket first, then compare in the
+    # original global order within each bucket. This does not change results.
+    year_buckets: dict[int | None, list[int]] = defaultdict(list)
+    for root in singletons:
+        year_buckets[candidates[root].year].append(root)
+
+    for bucket in year_buckets.values():
+        for ai_pos, a_root in enumerate(bucket):
+            a_title = singleton_titles[a_root]
+            if not a_title:
                 continue
-            b_title = singleton_titles[b_root]
-            if not b_title:
-                continue
-            b_year = candidates[b_root].year
-            # Year must match (or both None)
-            if a_year is not None and b_year is not None and a_year != b_year:
-                continue
-            if a_year is None and b_year is not None:
-                continue
-            if a_year is not None and b_year is None:
-                continue
-            score = fuzz.token_sort_ratio(a_title, b_title) / 100.0
-            if score >= 0.85:
-                uf.union(a_root, b_root)
+            for b_root in bucket[ai_pos + 1 :]:
+                if uf.find(a_root) == uf.find(b_root):
+                    continue
+                b_title = singleton_titles[b_root]
+                if not b_title:
+                    continue
+                # Length prefilter: token_sort_ratio is bounded above by
+                # 2*min(la, lb)/(la + lb) (token sorting preserves length, and
+                # SequenceMatcher scores at most 2*matches/total). If that
+                # upper bound is already below the 0.85 merge threshold, the
+                # expensive ratio call is skipped — it could never merge.
+                la, lb = len(a_title), len(b_title)
+                if 2 * min(la, lb) < 0.85 * (la + lb):
+                    continue
+                score = fuzz.token_sort_ratio(a_title, b_title) / 100.0
+                if score >= 0.85:
+                    uf.union(a_root, b_root)
 
     # --- Step 3: build final groups and merge ---
     final_groups: dict[int, list[int]] = defaultdict(list)
