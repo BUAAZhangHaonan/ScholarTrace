@@ -129,9 +129,16 @@ def _reconstruct_abstract(inverted: dict[str, list[int]] | None) -> str | None:
 
 
 def _extract_venue(work: dict[str, Any]) -> str | None:
+    primary = work.get("primary_location") or {}
+    name = (primary.get("source") or {}).get("display_name")
+    if name:
+        return name
     for loc in work.get("locations", []):
         source = loc.get("source") or {}
-        name = source.get("display_name")
-        if name:
-            return name
-    return None
+        if source.get("type") == "journal":
+            name = source.get("display_name")
+            if name:
+                return name
+    fallback = work.get("locations") or [{}]
+    first = (fallback[0].get("source") or {}).get("display_name")
+    return first or None
