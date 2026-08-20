@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings
@@ -110,6 +111,15 @@ class Settings(BaseSettings):
     }
 
 
+@lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return a cached Settings instance."""
+    """Return a process-wide cached Settings instance.
+
+    The Settings object reads environment variables / .env on first call only;
+    subsequent calls return the same instance.  Callers must NOT mutate the
+    returned object — any mutation will leak across callers for the lifetime
+    of the process.  Tests that need a fresh Settings should construct
+    ``Settings(...)`` directly rather than going through this helper, or call
+    ``get_settings.cache_clear()`` to drop the cached singleton.
+    """
     return Settings()

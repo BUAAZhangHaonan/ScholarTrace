@@ -1,3 +1,5 @@
+"""Access-token middleware for the MCP SSE + REST surface."""
+
 from __future__ import annotations
 
 import hmac
@@ -13,6 +15,16 @@ from scholartrace.api.contracts import error_response
 logger = logging.getLogger(__name__)
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+# Paths and methods that are part of the MCP SSE handshake and must be
+# reachable without a Bearer token. Standard MCP SSE clients (Claude Desktop,
+# Cline) open the SSE stream via GET /sse and read session messages via
+# GET /messages/.  Tool invocations are still POSTs and go through normal
+# token verification.
+_HANDSHAKE_PATHS: dict[str, set[str]] = {
+    "/sse": {"GET"},
+    "/messages/": {"GET"},
+}
 
 
 def is_loopback_host(host: str) -> bool:
@@ -33,6 +45,14 @@ def is_valid_access_token(expected_token: str, provided_token: str) -> bool:
     )
 
 
+def is_handshake(path: str, method: str) -> bool:
+    """Whether a request is part of the SSE handshake and should bypass auth."""
+    methods = _HANDSHAKE_PATHS.get(path)
+    if methods is None:
+        return False
+    return method.upper() in methods
+
+
 def rest_auth_error_response(request: Request):
     logger.warning("REST auth failure for %s", request.url.path)
     return error_response(401, "unauthorized", "Authentication required")
@@ -48,13 +68,21 @@ class AccessTokenMiddleware:
             await self._app(scope, receive, send)
             return
 
+        path = scope.get("path", "")
+        method = scope.get("method", "")
+
+        # SSE handshake endpoints bypass Bearer auth — see module docstring.
+        # Tool-call POSTs and every other path/method still require the token.
+        if is_handshake(path, method):
+            await self._app(scope, receive, send)
+            return
+
         headers = Headers(scope=scope)
         provided = extract_access_token(headers)
         if is_valid_access_token(self._access_token, provided):
             await self._app(scope, receive, send)
             return
 
-        path = scope.get("path", "")
-        logger.warning("MCP auth failure for %s", path)
+        logger.warning("MCP auth failure for %s %s", method, path)
         response = error_response(401, "unauthorized", "Authentication required")
         await response(scope, receive, send)
