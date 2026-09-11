@@ -16,7 +16,8 @@ async def test_source_failures_are_observable_while_successful_hits_survive():
     result=await _fan_out_query([success,failed],"full query",5,diagnostics=diagnostics)
     assert [c.title for c in result]==["retained"]
     assert [d["status"] for d in diagnostics]==["success","error"]
-    assert diagnostics[1]["query"]=="full query" and diagnostics[1]["error_code"]=="RuntimeError"
+    assert diagnostics[1]["query"]=="full query" and diagnostics[1]["error_code"]=="request_timeout"
+    assert diagnostics[1]["retryable"] is True
 
 
 @pytest.mark.asyncio

@@ -36,3 +36,21 @@ async def test_arxiv_queue_wait_does_not_consume_admitted_request_timeout(monkey
         assert any(d["status"]=="success" for d in diagnostics)
     finally:
         await first.close();await second.close()
+
+
+@pytest.mark.asyncio
+async def test_arxiv_retry_honors_source_interval(monkeypatch):
+    from scholartrace.connectors import arxiv as module
+    calls=[];sleeps=[]
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(503 if len(calls)==1 else 200,text='<feed xmlns="http://www.w3.org/2005/Atom"/>')
+    connector=ArxivConnector(Settings(_env_file=None))
+    await connector._client.aclose()
+    connector._client=httpx.AsyncClient(base_url="https://export.arxiv.org/api",transport=httpx.MockTransport(handler))
+    async def sleep(seconds):sleeps.append(seconds)
+    monkeypatch.setattr(module.asyncio,"sleep",sleep)
+    try:
+        assert await connector.search("test",1)==[]
+        assert len(calls)==2 and sleeps[0]>=3
+    finally:await connector.close()

@@ -55,7 +55,8 @@ class ArxivConnector(BaseConnector):
             # Only the admitted network operation consumes its request timeout.
             try:
                 async with asyncio.timeout(timeout_seconds):
-                    return await self._http_get_with_retry(self._client, "/query", params=params)
+                    return await self._http_get_with_retry(self._client, "/query", params=params,
+                        base_backoff=_MIN_REQUEST_INTERVAL_SECONDS)
             except TimeoutError as exc:
                 raise SourceError("request_timeout", "arXiv network request exceeded its timeout", retryable=True) from exc
 
