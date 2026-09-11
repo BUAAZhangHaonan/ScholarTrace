@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 
 from scholartrace.config import Settings
-from scholartrace.connectors.base import BaseConnector
+from scholartrace.connectors.base import BaseConnector, response_json, SourceError
 from scholartrace.models.schemas import RawCandidate, SourceName
 
 logger = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ class DblpConnector(BaseConnector):
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or Settings()
         self._client = httpx.AsyncClient(
-            base_url="https://dblp.org/search/publ/api",
+            base_url="https://dblp.org",
             timeout=30.0,
         )
 
@@ -43,8 +43,8 @@ class DblpConnector(BaseConnector):
                 "f": first,
                 "format": "json",
             }
-            resp = await self._http_get_with_retry(self._client, "", params=params)
-            body = resp.json()
+            resp = await self._http_get_with_retry(self._client, "/search/publ/api", params=params)
+            body = response_json(resp)
 
             result = body.get("result", {})
             hits_info = result.get("hits", {})
@@ -67,6 +67,8 @@ class DblpConnector(BaseConnector):
                     results.append(candidate)
 
             sent = int(hits_info.get("@sent", 0))
+            if sent <= 0:
+                raise SourceError("invalid_pagination", "DBLP reported hits without advancing its pagination")
             first += sent
             if first >= total:
                 break

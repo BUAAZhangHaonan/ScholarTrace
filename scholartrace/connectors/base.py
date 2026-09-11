@@ -34,6 +34,29 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
         return None
 
 
+class SourceError(RuntimeError):
+    """Compact source failure classification without response bodies or credentials."""
+    def __init__(self, code: str, message: str, *, retryable: bool = False, http_status: int | None = None):
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+        self.http_status = http_status
+
+
+def response_json(response: httpx.Response):
+    content_type = response.headers.get("content-type", "").lower()
+    if "text/html" in content_type:
+        sample = response.text[:4096].lower()
+        challenge = any(marker in sample for marker in ("making sure you're not a bot", "making sure you&#39;re not a bot", "anubis", "challenge"))
+        raise SourceError("upstream_bot_challenge" if challenge else "unexpected_content_type",
+            "Upstream returned an HTML bot challenge" if challenge else "Expected JSON but upstream returned HTML",
+            http_status=response.status_code)
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise SourceError("invalid_json", "Upstream returned invalid JSON", http_status=response.status_code) from exc
+
+
 class BaseConnector(ABC):
     """Abstract base class for all source connectors."""
 
