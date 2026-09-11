@@ -410,8 +410,8 @@ class DeepXivAgent:
             return []
         if not self._api_key:
             if strict:
-                raise DeepXivAgentError("BigModel API key is not configured")
-            logger.warning("BigModel API key is not configured, using fallback ranking")
+                raise DeepXivAgentError("Model API key is not configured")
+            logger.warning("Model API key is not configured, using fallback ranking")
             return self._fallback_rerank(papers, question, reason_tag="missing_api_key")
 
         try:

@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     # --- Model pool ---
     glm_primary_max_concurrent: int = 5       # glm-5-turbo
     glm_fallback_max_concurrent: int = 20     # glm-4.7, glm-4.6
-    deepseek_max_concurrent: int = 10         # deepseek
+    deepseek_max_concurrent: int = 16         # deepseek
     qwen_max_concurrent: int = 10             # qwen
     model_pool_cooldown_seconds: float = 60.0  # cooldown after model error
 
@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     # backends require explicit model_path selection; no cross-provider fallback.
     model_path: str = "deepseek_flash"
     deepseek_flash_model: str = "deepseek-flash"
-    deepseek_flash_max_concurrent: int = 10
+    deepseek_flash_max_concurrent: int = 16
     glm_extended_models: str = "glm-4.5,glm-4.6"
     glm_extended_max_concurrent: int = 5
 
