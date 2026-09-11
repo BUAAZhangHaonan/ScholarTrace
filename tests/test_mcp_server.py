@@ -514,4 +514,40 @@ def test_query_preserves_public_identifiers_without_inventing_missing_identity(a
         "error_message": None}, include_rationale=True)
     assert result["arxiv_id"] == arxiv_id and result["canonical_url"] == expected
     assert result["paper_id"] == "theme:" + work.id
-    assert "pdf_url" not in result and "local_path" not in result
+    assert "pdf_url" in result and "local_path" not in result
+
+
+@pytest.mark.asyncio
+async def test_status_is_metadata_only_and_fulltext_pages_reassemble(test_storage, tmp_path, monkeypatch):
+    from scholartrace.api.mcp_server import read
+    from scholartrace.models.schemas import Artifact, ArtifactKind
+    import scholartrace.services.fulltext as fulltext
+    work=_make_work(fulltext_available=True, pdf_url="https://arxiv.org/pdf/2601.12345")
+    test_storage.save_work(work)
+    text="First section.\n"+"中文正文"*40+"END"
+    path=tmp_path/"parsed.md";path.write_text(text)
+    test_storage.save_artifact(Artifact(work_id=work.id,kind=ArtifactKind.PARSED_TEXT,local_path=str(path)))
+    original=fulltext._load_parsed_text
+    monkeypatch.setattr(fulltext,"_load_parsed_text",lambda *args: pytest.fail("status loaded body"))
+    for depth in ("summary","fulltext_status"):
+        value=json.loads(await read(work.id,depth=depth))
+        assert "parsed_text" not in value["fulltext_status"]
+        assert "sections" not in value["fulltext_status"]
+    monkeypatch.setattr(fulltext,"_load_parsed_text",original)
+    parts=[];offset=0
+    while True:
+        value=json.loads(await read(work.id,depth="fulltext",offset=offset,limit_chars=37))
+        assert value["returned_chars"]<=37 and value["total_chars"]==len(text)
+        assert "parsed_text" not in value["fulltext_status"]
+        parts.append(value["fulltext"])
+        if value["eof"]:break
+        assert value["next_offset"]>offset
+        offset=value["next_offset"]
+    assert "".join(parts)==text
+    assert json.loads(await read(work.id,depth="fulltext",limit_chars=64001))["error"]["code"]=="invalid_request"
+
+
+def test_public_pdf_url_rejects_signed_credentials():
+    from scholartrace.api.payloads import public_identifiers
+    assert public_identifiers(_make_work(pdf_url="https://arxiv.org/pdf/2601.12345"))["pdf_url"]=="https://arxiv.org/pdf/2601.12345"
+    assert public_identifiers(_make_work(pdf_url="https://example.org/paper?token=private"))["pdf_url"] is None

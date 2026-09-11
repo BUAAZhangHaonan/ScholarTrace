@@ -436,6 +436,7 @@ def read_cached_fulltext(
     work: Work,
     storage: StorageService,
     settings: Settings | None = None,
+    *, include_text: bool = True, include_sections: bool = True,
 ) -> dict:
     settings = _resolve_settings(settings)
     current = storage.get_work(work.id) or work
@@ -448,8 +449,8 @@ def read_cached_fulltext(
         )
         state = _make_fulltext_state(current.id, acquisition_state)
     artifacts = storage.get_artifacts_by_work(current.id)
-    sections = storage.get_sections_by_work(current.id)
-    parsed_text = _load_parsed_text(current.id, storage)
+    sections = storage.get_sections_by_work(current.id) if include_sections else []
+    parsed_text = _load_parsed_text(current.id, storage) if include_text else None
     now = _utcnow()
     needs_acquisition = (
         not current.fulltext_available

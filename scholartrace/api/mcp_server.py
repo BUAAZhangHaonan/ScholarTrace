@@ -266,7 +266,7 @@ async def _query_once(
                 _query_paper_payload(
                     result.theme.id,
                     work,
-                    read_cached_fulltext(work, storage, settings),
+                    read_cached_fulltext(work, storage, settings, include_text=False, include_sections=False),
                     include_rationale=include_rationale,
                 )
                 for work in result.works
@@ -326,6 +326,8 @@ async def read(
     paper_id: str,
     depth: str = "summary",
     allow_acquire: bool = False,
+    offset: int = 0,
+    limit_chars: int = 24000,
 ) -> str:
     """Read a paper through a unified layered interface.
 
@@ -336,6 +338,8 @@ async def read(
     `depth="direct_evidence"` uses the optional DeepXiv integration for
     arXiv-backed papers and can legitimately return `available=false`.
     """
+    if type(offset) is not int or offset < 0 or type(limit_chars) is not int or not 1 <= limit_chars <= 64000:
+        return tool_error_json("invalid_request", "offset must be nonnegative; limit_chars must be 1..64000")
     storage = _get_storage()
     settings = get_settings()
     theme_id, work = _resolve_public_paper_id(storage, paper_id)
@@ -411,7 +415,8 @@ async def read(
             payload["reason"] = "No DeepXiv evidence is available for this paper."
         return json.dumps(payload, ensure_ascii=False)
 
-    fulltext_payload = read_cached_fulltext(work, storage, settings)
+    fulltext_payload = read_cached_fulltext(work, storage, settings,
+        include_text=depth == "fulltext", include_sections=depth == "sections")
 
     if depth == "summary":
         return json.dumps(
@@ -435,7 +440,7 @@ async def read(
             {
                 "paper_id": paper_id,
                 "depth": depth,
-                "fulltext_status": fulltext_payload,
+                "fulltext_status": {key: value for key, value in fulltext_payload.items() if key not in {"parsed_text", "sections"}},
             },
             ensure_ascii=False,
         )
@@ -448,15 +453,23 @@ async def read(
         ):
             attempted_acquire = True
             updated = await acquire_fulltext(work, storage, settings)
-            fulltext_payload = read_cached_fulltext(updated, storage, settings)
+            fulltext_payload = read_cached_fulltext(updated, storage, settings, include_sections=False)
 
+    text = fulltext_payload.get("parsed_text")
+    page = text[offset:offset + limit_chars] if text is not None else None
+    end = min(offset + limit_chars, len(text or ""))
     return json.dumps(
         {
             "paper_id": paper_id,
             "depth": depth,
-            "fulltext": fulltext_payload.get("parsed_text"),
-            "sections": fulltext_payload.get("sections", []),
-            "fulltext_status": fulltext_payload,
+            "fulltext": page,
+            "offset": offset,
+            "returned_chars": len(page or ""),
+            "total_chars": len(text) if text is not None else None,
+            "next_offset": end if text is not None and end < len(text) else None,
+            "eof": text is not None and end >= len(text),
+            "partial": text is not None and (offset > 0 or end < len(text)),
+            "fulltext_status": _fulltext_status_summary(fulltext_payload),
             "message": _fulltext_message(
                 fulltext_payload,
                 attempted_acquire=attempted_acquire,

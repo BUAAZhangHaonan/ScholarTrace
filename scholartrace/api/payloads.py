@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Iterable
+from urllib.parse import urlsplit, parse_qsl
 
 from scholartrace.models.schemas import Work
 
@@ -24,6 +25,19 @@ def _redact_sensitive_fields(value: Any) -> Any:
     return value
 
 
+def _public_pdf_url(value: str | None) -> str | None:
+    if not value: return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        if any(any(secret in key.lower() for secret in ("token", "key", "signature", "credential", "secret")) for key, _ in parse_qsl(parsed.query)):
+            return None
+        return value
+    except ValueError:
+        return None
+
+
 def public_identifiers(work: Work | Any) -> dict[str, Any]:
     doi = work.doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/") if work.doi else None
     canonical = ("https://arxiv.org/abs/" + work.arxiv_id if work.arxiv_id else
@@ -31,7 +45,7 @@ def public_identifiers(work: Work | Any) -> dict[str, Any]:
                  "https://openreview.net/forum?id=" + work.openreview_id if work.openreview_id else None)
     return {"doi": doi, "arxiv_id": work.arxiv_id, "openalex_id": work.openalex_id,
             "s2_id": work.s2_id, "dblp_key": work.dblp_key, "openreview_id": work.openreview_id,
-            "canonical_url": canonical}
+            "canonical_url": canonical, "pdf_url": _public_pdf_url(getattr(work,"pdf_url",None))}
 
 
 def public_work_payload(work: Work | Any) -> dict[str, Any]:
@@ -64,6 +78,8 @@ def public_work_payload(work: Work | Any) -> dict[str, Any]:
         "updated_at": work.updated_at.isoformat() if work.updated_at else None,
     }
     payload.update(public_identifiers(work))
+    # REST/export metadata keeps its existing redaction contract; MCP query opts into public PDF links.
+    payload.pop("pdf_url", None)
     return payload
 
 def public_work_list_payload(works: Iterable[Work | Any]) -> list[dict[str, Any]]:
