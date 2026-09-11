@@ -10,7 +10,7 @@ from typing import Any
 
 from scholartrace.config import Settings, get_settings
 from scholartrace.connectors.arxiv import ArxivConnector
-from scholartrace.connectors.base import BaseConnector
+from scholartrace.connectors.base import BaseConnector, SourceError
 from scholartrace.connectors.crossref import CrossrefConnector
 from scholartrace.connectors.deepxiv_connector import DeepXivConnector
 from scholartrace.connectors.dblp import DblpConnector
@@ -299,8 +299,8 @@ async def _fan_out_query(
                     timeout=connector_timeout,
                 )
             except asyncio.TimeoutError:
-                raise RuntimeError(
-                    f"{connector.source_name} timed out after {connector_timeout:.0f}s"
+                raise SourceError("request_timeout",
+                    f"{connector.source_name} timed out after {connector_timeout:.0f}s", retryable=True
                 )
 
     tasks = [_safe_search(c) for c in connectors]
@@ -311,7 +311,9 @@ async def _fan_out_query(
         if diagnostics is not None:
             diagnostics.append({"stage": "retrieval", "source": str(connector.source_name),
                 "query": query, "status": "error" if isinstance(result, Exception) else "success",
-                "error_code": type(result).__name__ if isinstance(result, Exception) else None,
+                "error_code": getattr(result, "code", type(result).__name__) if isinstance(result, Exception) else None,
+                "retryable": getattr(result, "retryable", isinstance(result, (TimeoutError, ConnectionError))),
+                "http_status": getattr(result, "http_status", getattr(getattr(result, "response", None), "status_code", None)),
                 "returned_count": 0 if isinstance(result, Exception) else len(result)})
         if isinstance(result, Exception):
             logger.warning(

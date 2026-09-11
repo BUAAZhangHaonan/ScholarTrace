@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import time
 from typing import Any
 
 import httpx
 
 from scholartrace.config import Settings
-from scholartrace.connectors.base import BaseConnector
+from scholartrace.connectors.base import BaseConnector, SourceError, response_json, _retry_after_seconds
 from scholartrace.connectors.base import _MAX_RETRY_TOTAL_SECONDS
 from scholartrace.models.schemas import RawCandidate, SourceName
 
@@ -101,58 +102,32 @@ class SemanticScholarConnector(BaseConnector):
         """Make a request with multi-key rotation and exponential backoff on 429."""
         n_keys = len(self._keys) if self._keys else 1
         max_attempts = _MAX_RETRIES * n_keys
-        # Match the shared connector retry budget so a large key pool cannot
-        # multiply the sleep chain past the fan-out connector timeout.
-        total_slept = 0.0
-
+        started = time.monotonic()
+        last_error = SourceError("request_failed", "Semantic Scholar request failed", retryable=True)
         for attempt in range(max_attempts):
-            if total_slept >= _MAX_RETRY_TOTAL_SECONDS:
-                logger.error("S2 retry budget exhausted for %s", path)
+            if time.monotonic() - started >= _MAX_RETRY_TOTAL_SECONDS:
                 break
             headers = self._next_headers()
+            retry_after = None
             try:
                 resp = await self._client.get(path, params=params, headers=headers)
                 if resp.status_code == 429:
-                    backoff = _BASE_BACKOFF * (2 ** (attempt // n_keys))
-                    logger.warning(
-                        "S2 rate limited (key=%s...), retrying in %.1fs (attempt %d/%d)",
-                        (self._current_key or "")[:8],
-                        backoff,
-                        attempt + 1,
-                        max_attempts,
-                    )
-                    total_slept += backoff
-                    await asyncio.sleep(backoff)
-                    continue
-                resp.raise_for_status()
-                return resp.json()
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 429:
-                    backoff = _BASE_BACKOFF * (2 ** (attempt // n_keys))
-                    logger.warning(
-                        "S2 429, retrying in %.1fs (attempt %d/%d)",
-                        backoff,
-                        attempt + 1,
-                        max_attempts,
-                    )
-                    total_slept += backoff
-                    await asyncio.sleep(backoff)
-                    continue
-                raise
-            except httpx.TimeoutException:
-                backoff = _BASE_BACKOFF * (2**attempt)
-                logger.warning(
-                    "S2 timeout, retrying in %.1fs (attempt %d/%d)",
-                    backoff,
-                    attempt + 1,
-                    max_attempts,
-                )
-                total_slept += backoff
-                await asyncio.sleep(backoff)
-                continue
-
-        logger.error("S2 all retries exhausted for %s", path)
-        return None
+                    last_error = SourceError("rate_limited", "Semantic Scholar rate limit exhausted", retryable=True, http_status=429)
+                    retry_after = _retry_after_seconds(resp)
+                else:
+                    resp.raise_for_status()
+                    return response_json(resp)
+            except httpx.TimeoutException as exc:
+                last_error = SourceError("request_timeout", "Semantic Scholar request timed out", retryable=True)
+            if attempt + 1 >= max_attempts:
+                break
+            backoff = max(_BASE_BACKOFF * (2 ** (attempt // n_keys)), retry_after or 0)
+            if time.monotonic() - started + backoff > _MAX_RETRY_TOTAL_SECONDS:
+                break
+            logger.warning("S2 %s; retrying in %.1fs (attempt %d/%d)",
+                last_error.code, backoff, attempt + 1, max_attempts)
+            await asyncio.sleep(backoff)
+        raise last_error
 
     async def close(self) -> None:
         await self._client.aclose()
