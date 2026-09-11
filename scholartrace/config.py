@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings
+from pydantic import Field
 
 
 class Settings(BaseSettings):
@@ -16,8 +17,8 @@ class Settings(BaseSettings):
     db_path: Path = Path("data/scholartrace.db")
 
     # --- API keys ---
-    semantic_scholar_api_key: str = ""
-    semantic_scholar_api_keys: str = ""  # Comma-separated for multi-key rotation
+    semantic_scholar_api_key: str = Field(default="", repr=False)
+    semantic_scholar_api_keys: str = Field(default="", repr=False)  # Comma-separated for multi-key rotation
     openalex_mailto: str = ""
     crossref_mailto: str = ""
 
@@ -37,20 +38,20 @@ class Settings(BaseSettings):
     weight_source_agreement: float = 0.05
 
     # --- DeepXiv settings ---
-    deepxiv_tokens: str = ""  # Comma-separated DeepXiv API tokens
+    deepxiv_tokens: str = Field(default="", repr=False)  # Comma-separated DeepXiv API tokens
     deepxiv_pool_size: int = 3
     deepxiv_auto_register: bool = False
-    deepxiv_register_sdk_secret: str = ""
+    deepxiv_register_sdk_secret: str = Field(default="", repr=False)
 
     # --- BigModel GLM settings ---
-    bigmodel_api_key: str = ""
+    bigmodel_api_key: str = Field(default="", repr=False)
     bigmodel_base_url: str = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
     bigmodel_model: str = "glm-5-turbo"
     bigmodel_fallback_models: str = "glm-4.7,glm-4.6"
-    llm_compression_model: str = "glm-4.7"
+    llm_compression_model: str = "deepseek-flash"
 
     # --- Local Qwen settings (fallback backend) ---
-    qwen_api_key: str = ""
+    qwen_api_key: str = Field(default="", repr=False)
     qwen_base_url: str = "http://localhost:8000/v1/chat/completions"
     qwen_model: str = "Qwen/Qwen3.5-27B-GPTQ-Int4"
 
@@ -60,12 +61,12 @@ class Settings(BaseSettings):
     retrieval_total_timeout_seconds: float = 300.0      # overall retrieval stage timeout
 
     # --- DeepSeek settings ---
-    deepseek_api_key: str = ""
+    deepseek_api_key: str = Field(default="", repr=False)
     deepseek_base_url: str = "https://api.deepseek.com/v1/chat/completions"
-    deepseek_model: str = "deepseek-chat"
+    deepseek_model: str = "deepseek-flash"
 
     # --- Agent global selection ---
-    stage2_model: str = "glm-5-turbo"
+    stage2_model: str = "deepseek-flash"
     stage2_max_context_tokens: int = 100_000
     agent_total_timeout_seconds: float = 180.0      # MCP path agent stage timeout
 
@@ -77,11 +78,10 @@ class Settings(BaseSettings):
     model_pool_cooldown_seconds: float = 60.0  # cooldown after model error
 
     # --- Model path selection ---
-    # "default": glm-5-turbo + fallbacks + deepseek + qwen (current behavior)
-    # "deepseek_flash": deepseek-v4-flash only (1M context, single call for all papers)
-    # "glm_extended": glm-4.5 (fast) + glm-4.6 (reasoning) pool
-    model_path: str = "default"
-    deepseek_flash_model: str = "deepseek-v4-flash"
+    # DeepSeek Flash is the only automatic/default route. Pro and other
+    # backends require explicit model_path selection; no cross-provider fallback.
+    model_path: str = "deepseek_flash"
+    deepseek_flash_model: str = "deepseek-flash"
     deepseek_flash_max_concurrent: int = 10
     glm_extended_models: str = "glm-4.5,glm-4.6"
     glm_extended_max_concurrent: int = 5
@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     mcp_port: int = 8001
     mcp_transport: str = "stdio"
     remote_access_enabled: bool = False
-    access_token: str = ""
+    access_token: str = Field(default="", repr=False)
 
     model_config = {
         "env_prefix": "SCHOLARTRACE_",

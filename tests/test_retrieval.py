@@ -1011,7 +1011,7 @@ class TestQueryPipeline:
             parsed_queries=["query without key"],
         )
         # Neutralize .env-provided keys so no real LLM endpoint is contacted.
-        monkeypatch.setenv("SCHOLARTRACE_MODEL_PATH", "default")
+        monkeypatch.setenv("SCHOLARTRACE_MODEL_PATH", "deepseek_flash")
         monkeypatch.setenv("SCHOLARTRACE_DEEPSEEK_API_KEY", "")
         monkeypatch.setenv("SCHOLARTRACE_QWEN_API_KEY", "")
         monkeypatch.setenv("SCHOLARTRACE_QWEN_BASE_URL", "")

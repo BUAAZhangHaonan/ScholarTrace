@@ -405,13 +405,13 @@ def _compress_with_llm(document_text: str) -> str | None:
     from scholartrace.config import get_settings
 
     settings = get_settings()
-    api_key = settings.bigmodel_api_key
+    api_key = settings.deepseek_api_key
     if not api_key.strip():
-        logger.debug("No BigModel API key configured; skipping LLM topic compression")
+        logger.debug("No DeepSeek API key configured; skipping LLM topic compression")
         return None
 
     model = settings.llm_compression_model
-    base_url = settings.bigmodel_base_url
+    base_url = settings.deepseek_base_url
 
     # Truncate input to avoid overwhelming the compression model
     truncated = document_text[:3000] if len(document_text) > 3000 else document_text

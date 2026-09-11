@@ -122,7 +122,7 @@ _SINGLE_PAPER_BATCH_SIZE = 1
 # Default max_tokens per backend (can be overridden via constructor)
 _DEFAULT_BACKEND_TOKENS: dict[str, int] = {
     "glm": 128_000,
-    "deepseek": 128_000,
+    "deepseek": 1_000_000,
     "qwen": 32_768,
 }
 
@@ -137,11 +137,13 @@ class DeepXivAgentError(RuntimeError):
         http_status: int | None = None,
         provider_code: str | None = None,
         retry_with_smaller_batch: bool = False,
+        request_outcome_unknown: bool = False,
     ) -> None:
         super().__init__(message)
         self.http_status = http_status
         self.provider_code = provider_code
         self.retry_with_smaller_batch = retry_with_smaller_batch
+        self.request_outcome_unknown = request_outcome_unknown
 
 
 class DeepXivAgent:
@@ -157,9 +159,9 @@ class DeepXivAgent:
     def __init__(
         self,
         api_key: str,
-        base_url: str = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
-        model: str = "glm-5-turbo",
-        backend: str = "glm",
+        base_url: str = "https://api.deepseek.com/v1/chat/completions",
+        model: str = "deepseek-flash",
+        backend: str = "deepseek",
         max_fulltext: int = 20,
         prompt_budget: PromptBudget = DEFAULT_PROMPT_BUDGET,
         request_timeout_seconds: float = 45.0,
@@ -176,7 +178,7 @@ class DeepXivAgent:
         self._model = model
         self._backend = backend
         self._context_tokens = context_tokens or _DEFAULT_BACKEND_TOKENS.get(backend, 128_000)
-        self._max_output_tokens = max_output_tokens
+        self._max_output_tokens = max_output_tokens or (384_000 if backend == "deepseek" else None)
         self._max_fulltext = max_fulltext
         self._prompt_budget = prompt_budget
         self._request_timeout_seconds = max(1.0, request_timeout_seconds)
@@ -230,11 +232,7 @@ class DeepXivAgent:
 
         content = await self._raw_llm_call(payload, len(papers))
         results = self._parse_json_response(content, len(papers), strict=True)
-        from scholartrace.models.selection import validate_selection
-        try:
-            return validate_selection(results, len(papers))
-        except ValueError as exc:
-            raise DeepXivAgentError("Invalid selection contract: " + str(exc)) from exc
+        return results
 
     async def select_papers(
         self,
@@ -263,7 +261,11 @@ class DeepXivAgent:
 
         content = await self._raw_llm_call(payload, len(papers))
         results = self._parse_json_response(content, len(papers), strict=True)
-        return results
+        from scholartrace.models.selection import validate_selection
+        try:
+            return validate_selection(results, len(papers))
+        except ValueError as exc:
+            raise DeepXivAgentError("Invalid selection contract: " + str(exc)) from exc
 
     def _request_payload_with_system_prompt(
         self, user_msg: str, system_prompt: str,
@@ -342,20 +344,14 @@ class DeepXivAgent:
                 content = data["choices"][0]["message"]["content"]
                 break
             except httpx.TimeoutException as exc:
-                if attempt < self._max_retries:
-                    await self._sleep_before_retry(attempt, "timed out")
-                    continue
                 raise DeepXivAgentError(
                     "LLM request timed out",
-                    retry_with_smaller_batch=paper_count > 1,
+                    retry_with_smaller_batch=False, request_outcome_unknown=True,
                 ) from exc
             except httpx.RequestError as exc:
-                if attempt < self._max_retries:
-                    await self._sleep_before_retry(attempt, "failed")
-                    continue
                 raise DeepXivAgentError(
                     "LLM request failed",
-                    retry_with_smaller_batch=paper_count > 1,
+                    retry_with_smaller_batch=False, request_outcome_unknown=True,
                 ) from exc
             except httpx.HTTPStatusError as exc:
                 error_message, provider_code = self._format_http_error(exc.response)
@@ -694,6 +690,8 @@ class DeepXivAgent:
                 return results, batch_size, next_active_limit
             except DeepXivAgentError as exc:
                 last_error = exc
+                if exc.request_outcome_unknown:
+                    raise
                 attempted_sizes.append(batch_size)
                 has_smaller_batch = any(size < batch_size for size in batch_sizes)
                 if exc.retry_with_smaller_batch and has_smaller_batch:
@@ -873,23 +871,10 @@ class DeepXivAgent:
 
                 content = data["choices"][0]["message"]["content"]
                 break
-            except httpx.TimeoutException as exc:
-                logger.error("GLM API timeout while reranking batch of %d papers", len(papers))
-                if attempt < self._max_retries:
-                    await self._sleep_before_retry(attempt, "timed out")
-                    continue
+            except (httpx.TimeoutException, httpx.RequestError) as exc:
                 raise DeepXivAgentError(
-                    "GLM request timed out while reranking papers",
-                    retry_with_smaller_batch=len(papers) > 1,
-                ) from exc
-            except httpx.RequestError as exc:
-                logger.error("GLM API request error while reranking batch: %s", exc)
-                if attempt < self._max_retries:
-                    await self._sleep_before_retry(attempt, "failed")
-                    continue
-                raise DeepXivAgentError(
-                    "GLM request failed while reranking papers",
-                    retry_with_smaller_batch=len(papers) > 1,
+                    "Model request outcome unknown; no automatic paid retry",
+                    retry_with_smaller_batch=False, request_outcome_unknown=True,
                 ) from exc
             except httpx.HTTPStatusError as exc:
                 error_message, provider_code = self._format_http_error(exc.response)

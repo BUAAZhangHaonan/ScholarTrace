@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from scholartrace.deepxiv.agent import DeepXivAgent
+from scholartrace.deepxiv.agent import DeepXivAgent, DeepXivAgentError
 
 
 @pytest.mark.asyncio
@@ -60,7 +60,7 @@ async def test_filter_papers_fallback_on_timeout(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
-async def test_call_llm_filter_batch_retries_then_success(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_call_llm_filter_batch_retries_explicit_http_failure_then_success(monkeypatch: pytest.MonkeyPatch) -> None:
     agent = DeepXivAgent(
         api_key="test-key",
         max_retries=2,
@@ -86,7 +86,7 @@ async def test_call_llm_filter_batch_retries_then_success(monkeypatch: pytest.Mo
     monkeypatch.setattr("scholartrace.deepxiv.agent.asyncio.sleep", sleep_mock)
 
     agent._client.post = AsyncMock(
-        side_effect=[httpx.ReadTimeout("timeout"), success_response]
+        side_effect=[httpx.Response(429, request=request), success_response]
     )
 
     try:
@@ -153,5 +153,30 @@ async def test_apply_agent_results_handles_sparse_indices(
         assert len(enriched) == 1
         assert enriched[0]["title"] == "Paper B"
         assert enriched[0]["agent_rank"] == 2
+    finally:
+        await agent.close()
+
+
+@pytest.mark.asyncio
+async def test_sent_timeout_has_no_paid_retry(monkeypatch):
+    agent = DeepXivAgent(api_key="test", max_retries=3)
+    agent._client.post = AsyncMock(side_effect=httpx.ReadTimeout("timeout"))
+    try:
+        with pytest.raises(DeepXivAgentError) as error:
+            await agent._call_llm_filter_batch([{"title":"A"}], "question", strict=True)
+        assert error.value.request_outcome_unknown
+        assert agent._client.post.call_count == 1
+    finally:
+        await agent.close()
+
+
+@pytest.mark.asyncio
+async def test_selection_validates_booleans_but_stage1_remains_scoring(monkeypatch):
+    agent = DeepXivAgent(api_key="test")
+    monkeypatch.setattr(agent, "_raw_llm_call", AsyncMock(return_value='[{"index":0,"relevance":8,"reason":"relevant"}]'))
+    try:
+        assert (await agent.score_papers_batch([{"title":"A"}], "q", system_prompt="score"))[0]["relevance"] == 8
+        with pytest.raises(DeepXivAgentError, match="Invalid selection contract"):
+            await agent.select_papers([{"title":"A"}], "q", max_select=1, system_prompt="select")
     finally:
         await agent.close()

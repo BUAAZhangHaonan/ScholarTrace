@@ -99,7 +99,7 @@ async def test_auto_register_uses_configured_secret(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.asyncio
 async def test_agent_failure_does_not_select_everything(monkeypatch: pytest.MonkeyPatch):
-    agent = DeepXivAgent(api_key="test-key")
+    agent = DeepXivAgent(api_key="test-key", backend="glm", model="glm-5")
 
     async def _failing_post(*args, **kwargs):
         request = httpx.Request("POST", "https://example.com")
@@ -188,7 +188,7 @@ async def test_agent_batches_large_requests_under_prompt_budget(monkeypatch: pyt
 async def test_agent_caps_batch_size_and_sets_glm_request_options(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    agent = DeepXivAgent(api_key="test-key")
+    agent = DeepXivAgent(api_key="test-key", backend="glm", model="glm-5")
     recorded_batch_counts: list[int] = []
     recorded_max_tokens: list[int] = []
     recorded_thinking_modes: list[str] = []
@@ -239,7 +239,7 @@ async def test_agent_caps_batch_size_and_sets_glm_request_options(
 
 
 @pytest.mark.asyncio
-async def test_agent_retries_with_smaller_batches_on_timeout(
+async def test_agent_does_not_rebuy_timed_out_batch(
     monkeypatch: pytest.MonkeyPatch,
 ):
     agent = DeepXivAgent(api_key="test-key")
@@ -285,9 +285,9 @@ async def test_agent_retries_with_smaller_batches_on_timeout(
     await agent.close()
 
     assert len(reranked) == 12
-    # Batch of 10 retries 3 times (initial + 2 retries) before shrinking to 5,
-    # then two batches of 5 succeed, then the remaining 2.
-    assert recorded_batch_counts == [10, 10, 10, 5, 5, 2]
+    # A sent timeout switches to explicitly labelled local ranking, without repurchase.
+    assert recorded_batch_counts == [10]
+    assert any("fallback" in item["agent_rationale"] for item in reranked)
 
 
 @pytest.mark.asyncio

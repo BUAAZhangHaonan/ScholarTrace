@@ -145,12 +145,12 @@ class ModelPool:
         entries: list[ModelPoolEntry] = []
         model_path = settings.model_path
 
-        if model_path == "deepseek_flash":
+        if model_path in {"deepseek_flash", "deepseek_pro"}:
             # DeepSeek Flash path: single model with 1M context
             entries.append(
                 ModelPoolEntry(
                     backend="deepseek",
-                    model=settings.deepseek_flash_model,
+                    model=settings.deepseek_flash_model if model_path == "deepseek_flash" else "deepseek-v4-pro",
                     api_key=settings.deepseek_api_key,
                     base_url=settings.deepseek_base_url,
                     max_concurrent=settings.deepseek_flash_max_concurrent,
@@ -175,59 +175,18 @@ class ModelPool:
                         ),
                     )
                 )
+        elif model_path in {"glm", "qwen"}:
+            backend = model_path
+            prefix = "bigmodel" if backend == "glm" else "qwen"
+            capacity = settings.glm_primary_max_concurrent if backend == "glm" else settings.qwen_max_concurrent
+            entries.append(ModelPoolEntry(backend=backend, model=getattr(settings, prefix + "_model"),
+                api_key=getattr(settings, prefix + "_api_key"), base_url=getattr(settings, prefix + "_base_url"),
+                max_concurrent=capacity, semaphore=asyncio.Semaphore(capacity)))
         else:
-            # Default path: glm-5-turbo primary + fallbacks + deepseek + qwen
-            entries.append(
-                ModelPoolEntry(
-                    backend="glm",
-                    model=settings.bigmodel_model,
-                    api_key=settings.bigmodel_api_key,
-                    base_url=settings.bigmodel_base_url,
-                    max_concurrent=settings.glm_primary_max_concurrent,
-                    semaphore=asyncio.Semaphore(settings.glm_primary_max_concurrent),
-                )
-            )
-
-            for model_name in settings.bigmodel_fallback_models.split(","):
-                model_name = model_name.strip()
-                if not model_name:
-                    continue
-                entries.append(
-                    ModelPoolEntry(
-                        backend="glm",
-                        model=model_name,
-                        api_key=settings.bigmodel_api_key,
-                        base_url=settings.bigmodel_base_url,
-                        max_concurrent=settings.glm_fallback_max_concurrent,
-                        semaphore=asyncio.Semaphore(
-                            settings.glm_fallback_max_concurrent
-                        ),
-                    )
-                )
-
-            if settings.deepseek_api_key.strip():
-                entries.append(
-                    ModelPoolEntry(
-                        backend="deepseek",
-                        model=settings.deepseek_model,
-                        api_key=settings.deepseek_api_key,
-                        base_url=settings.deepseek_base_url,
-                        max_concurrent=settings.deepseek_max_concurrent,
-                        semaphore=asyncio.Semaphore(settings.deepseek_max_concurrent),
-                    )
-                )
-
-            if settings.qwen_base_url.strip():
-                entries.append(
-                    ModelPoolEntry(
-                        backend="qwen",
-                        model=settings.qwen_model,
-                        api_key=settings.qwen_api_key,
-                        base_url=settings.qwen_base_url,
-                        max_concurrent=settings.qwen_max_concurrent,
-                        semaphore=asyncio.Semaphore(settings.qwen_max_concurrent),
-                    )
-                )
+            raise ValueError("Unsupported explicit model_path: " + model_path)
+        if any(entry.backend == "deepseek" and entry.model not in {"deepseek-flash", "deepseek-v4-pro"}
+               for entry in entries):
+            raise ValueError("Use the official deepseek-flash model or explicitly select deepseek-v4-pro")
 
         logger.info(
             "[PIPELINE] ModelPool initialised (path=%s) with %d models: %s",
@@ -459,7 +418,7 @@ def _get_model_context_tokens(entry: ModelPoolEntry, settings: Settings) -> int:
 
     Used for PromptBudget batch sizing — this is the total input+output budget.
     """
-    if entry.backend == "deepseek" and settings.model_path == "deepseek_flash":
+    if entry.backend == "deepseek":
         return 1_000_000
     if entry.backend == "glm":
         if "4.6" in entry.model:
@@ -482,11 +441,7 @@ def _get_model_max_output_tokens(entry: ModelPoolEntry, settings: Settings) -> i
     the context window is 200K.
     """
     if entry.backend == "deepseek":
-        # deepseek-v4-flash/v4-pro: max output = 384K (393216)
-        # deepseek-chat (legacy): max output = 128K
-        if "v4" in entry.model:
-            return 393_216
-        return 128_000
+        return 384_000
     if entry.backend == "glm":
         # glm-4.5 max output is 96K (98304); glm-4.6 max output is 128K (131072)
         if "4.5" in entry.model:
@@ -569,7 +524,9 @@ async def _batched_select_papers(
                     max_select=per_batch_select,
                     system_prompt=system_prompt,
                 )
-            except (DeepXivAgentError, Exception):
+            except (DeepXivAgentError, Exception) as first_exc:
+                if getattr(first_exc, "request_outcome_unknown", False):
+                    raise
                 # Retry once
                 try:
                     batch_results = await agent.select_papers(
@@ -901,6 +858,10 @@ async def run_query_pipeline(
                     except (DeepXivAgentError, Exception) as exc:
                         last_error = str(exc)
                         succeeded = False
+                        if getattr(exc, "request_outcome_unknown", False):
+                            pipeline_status = "partial"
+                            pipeline_errors.append("Model request outcome unknown; no paid retry or backend switch.")
+                            break
                         logger.warning(
                             "[PIPELINE] %s/%s FAILED: %s",
                             entry.backend,
