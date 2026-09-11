@@ -391,6 +391,8 @@ async def test_read_direct_evidence_returns_unavailable_for_non_arxiv_papers(
     result_str = await read(work.id, depth="direct_evidence")
     data = json.loads(result_str)
 
+    cost = data.pop("cost")
+    assert cost["schema_version"] == "mcp.cost.v1" and cost["model_calls"] == 0
     assert data == {
         "paper_id": work.id,
         "depth": "direct_evidence",
@@ -428,6 +430,8 @@ async def test_read_direct_evidence_returns_unavailable_when_deepxiv_is_not_conf
     result_str = await mcp_server.read(work.id, depth="direct_evidence")
     data = json.loads(result_str)
 
+    cost = data.pop("cost")
+    assert cost["schema_version"] == "mcp.cost.v1" and cost["model_calls"] == 0
     assert data == {
         "paper_id": work.id,
         "depth": "direct_evidence",
@@ -464,6 +468,8 @@ async def test_read_direct_evidence_returns_unavailable_when_deepxiv_runtime_cal
     result_str = await mcp_server.read(work.id, depth="direct_evidence")
     data = json.loads(result_str)
 
+    cost = data.pop("cost")
+    assert cost["schema_version"] == "mcp.cost.v1" and cost["model_calls"] == 0
     assert data == {
         "paper_id": work.id,
         "depth": "direct_evidence",
@@ -481,6 +487,8 @@ async def test_read_returns_not_found_error_for_missing_paper(test_storage):
     result_str = await read("nonexistent-id", depth="summary")
     data = json.loads(result_str)
 
+    cost = data.pop("cost")
+    assert cost["schema_version"] == "mcp.cost.v1" and cost["model_calls"] == 0
     assert data == {
         "error": {
             "code": "not_found",

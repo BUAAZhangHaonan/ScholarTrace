@@ -100,21 +100,22 @@ async def _get_deepxiv() -> Any:
 def safe_tool(func):
     @wraps(func)
     async def wrapper(*args, **kwargs):
+        from scholartrace.services.costs import begin_tracking, end_tracking, current_tracker
+        token = begin_tracking()
         try:
-            return await func(*args, **kwargs)
-        except runtime_limits.RateLimitExceeded:
-            # Should not reach here for query() (uses semaphore), but
-            # keep as safety net for other tools (read, etc.)
-            return tool_error_json(
-                "busy", "Server is busy, please retry shortly", retryable=True
-            )
-        except Exception:
-            logger.exception("MCP tool %s failed", func.__name__)
-            return tool_error_json(
-                "internal_error",
-                "An internal error occurred. Please try again.",
-                retryable=True,
-            )
+            try:
+                raw = await func(*args, **kwargs)
+            except runtime_limits.RateLimitExceeded as exc:
+                raw = tool_error_json("busy", "Server is busy, please retry shortly", retryable=True)
+            except Exception:
+                logger.exception("MCP tool %s failed", func.__name__)
+                raw = tool_error_json("internal_error", "An internal error occurred.", retryable=True)
+            payload = json.loads(raw)
+            # Idempotent query replay already carries its zero incremental cost.
+            payload.setdefault("cost", current_tracker().summary())
+            return json.dumps(payload, ensure_ascii=False)
+        finally:
+            end_tracking(token)
 
     return wrapper
 

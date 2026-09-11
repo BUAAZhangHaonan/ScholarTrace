@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 import httpx
+from scholartrace.services.costs import tracked_async_post
 
 from scholartrace.models.schemas import Theme, Work
 from scholartrace.services.prompt_budget import DEFAULT_PROMPT_BUDGET, PromptBudget
@@ -315,8 +316,8 @@ class DeepXivAgent:
         for attempt in range(self._max_retries + 1):
             try:
                 call_start = _time.monotonic()
-                resp = await self._client.post(
-                    self._base_url,
+                resp = await tracked_async_post(
+                    self._client, self._base_url, stage="selection",
                     headers={"Authorization": f"Bearer {self._api_key}"},
                     json=payload,
                 )
@@ -846,8 +847,8 @@ class DeepXivAgent:
         content: str | None = None
         for attempt in range(self._max_retries + 1):
             try:
-                resp = await self._client.post(
-                    self._base_url,
+                resp = await tracked_async_post(
+                    self._client, self._base_url, stage="selection",
                     headers={"Authorization": f"Bearer {self._api_key}"},
                     json=payload,
                 )

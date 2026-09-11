@@ -419,8 +419,9 @@ def _compress_with_llm(document_text: str) -> str | None:
     try:
         client = httpx.Client(timeout=30.0)
         try:
-            resp = client.post(
-                base_url,
+            from scholartrace.services.costs import tracked_sync_post
+            resp = tracked_sync_post(
+                client, base_url, stage="theme_compression",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
                     "model": model,
