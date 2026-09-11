@@ -160,6 +160,10 @@ def deduplicate_candidates(candidates: list[RawCandidate]) -> list[RawCandidate]
     for i in range(n):
         groups[uf.find(i)].append(i)
 
+    group_ids = {root: {field: {_normalize_identifier(field, getattr(candidates[i], field))
+                                for i in members} - {None} for field in ("doi", "arxiv_id")}
+                 for root, members in groups.items()}
+
     # Only consider groups that are singletons (not yet merged by IDs)
     singletons = [root for root, members in groups.items() if len(members) == 1]
     singleton_titles = {root: candidates[root].title.lower() for root in singletons}
@@ -191,9 +195,18 @@ def deduplicate_candidates(candidates: list[RawCandidate]) -> list[RawCandidate]
                 la, lb = len(a_title), len(b_title)
                 if 2 * min(la, lb) < 0.85 * (la + lb):
                     continue
+                # Distinct reliable identifiers are stronger evidence than
+                # title similarity. Check whole existing groups before union.
+                left = group_ids[uf.find(a_root)]
+                right = group_ids[uf.find(b_root)]
+                if any(left[field] and right[field] and left[field] != right[field]
+                       for field in ("doi", "arxiv_id")):
+                    continue
                 score = fuzz.token_sort_ratio(a_title, b_title) / 100.0
                 if score >= 0.85:
                     uf.union(a_root, b_root)
+                    group_ids[uf.find(a_root)] = {field: left[field] | right[field]
+                                                 for field in ("doi", "arxiv_id")}
 
     # --- Step 3: build final groups and merge ---
     final_groups: dict[int, list[int]] = defaultdict(list)
