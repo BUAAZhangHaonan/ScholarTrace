@@ -16,6 +16,11 @@ CASES = [
 
 def validate(payload, limit):
     errors=[]
+    # A well-formed cost record is not evidence that the requested operation completed.
+    # Partial coverage is a valid degraded result; failed, interrupted, missing,
+    # or unrecognized operation states must never turn the stress command green.
+    if payload.get("error") or payload.get("status") not in {"success", "partial"}:
+        errors.append("operation_failed_or_unresolved")
     cost=payload.get("cost",{})
     if cost.get("schema_version")!="mcp.cost.v1": errors.append("missing_cost_contract")
     papers=payload.get("papers",[])
