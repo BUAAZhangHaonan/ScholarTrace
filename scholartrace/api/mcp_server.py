@@ -11,7 +11,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from scholartrace.api.contracts import tool_error_json
-from scholartrace.api.payloads import deepxiv_summary_payload, public_work_payload
+from scholartrace.api.payloads import deepxiv_summary_payload, public_work_payload, public_identifiers
 from scholartrace.api.security import AccessTokenMiddleware
 from scholartrace.config import Settings, get_settings
 from scholartrace.services import runtime_limits
@@ -174,6 +174,7 @@ def _query_paper_payload(
 ) -> dict[str, Any]:
     return {
         "paper_id": _theme_scoped_paper_id(theme_id, work.id),
+        **public_identifiers(work),
         "title": work.title,
         "authors": work.authors,
         "year": work.year,

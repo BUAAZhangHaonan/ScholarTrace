@@ -488,3 +488,21 @@ async def test_read_returns_not_found_error_for_missing_paper(test_storage):
             "retryable": False,
         }
     }
+
+
+@pytest.mark.parametrize("arxiv_id,doi,expected", [
+    ("2508.04567", "https://doi.org/10.48550/arXiv.2508.04567", "https://arxiv.org/abs/2508.04567"),
+    ("2605.13156", None, "https://arxiv.org/abs/2605.13156"),
+    ("2406.14492", None, "https://arxiv.org/abs/2406.14492"),
+    (None, "10.1234/example", "https://doi.org/10.1234/example"),
+    (None, None, None),
+])
+def test_query_preserves_public_identifiers_without_inventing_missing_identity(arxiv_id, doi, expected):
+    from scholartrace.api.mcp_server import _query_paper_payload
+    work = _make_work(arxiv_id=arxiv_id, doi=doi)
+    result = _query_paper_payload("theme", work, {"fulltext_available": False,
+        "access_status": "unknown", "acquisition_state": "missing", "needs_acquisition": True,
+        "error_message": None}, include_rationale=True)
+    assert result["arxiv_id"] == arxiv_id and result["canonical_url"] == expected
+    assert result["paper_id"] == "theme:" + work.id
+    assert "pdf_url" not in result and "local_path" not in result

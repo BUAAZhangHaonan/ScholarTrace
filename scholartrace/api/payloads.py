@@ -24,6 +24,16 @@ def _redact_sensitive_fields(value: Any) -> Any:
     return value
 
 
+def public_identifiers(work: Work | Any) -> dict[str, Any]:
+    doi = work.doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/") if work.doi else None
+    canonical = ("https://arxiv.org/abs/" + work.arxiv_id if work.arxiv_id else
+                 "https://doi.org/" + doi if doi else
+                 "https://openreview.net/forum?id=" + work.openreview_id if work.openreview_id else None)
+    return {"doi": doi, "arxiv_id": work.arxiv_id, "openalex_id": work.openalex_id,
+            "s2_id": work.s2_id, "dblp_key": work.dblp_key, "openreview_id": work.openreview_id,
+            "canonical_url": canonical}
+
+
 def public_work_payload(work: Work | Any) -> dict[str, Any]:
     payload = {
         "id": work.id,
@@ -53,8 +63,8 @@ def public_work_payload(work: Work | Any) -> dict[str, Any]:
         "created_at": work.created_at.isoformat() if work.created_at else None,
         "updated_at": work.updated_at.isoformat() if work.updated_at else None,
     }
+    payload.update(public_identifiers(work))
     return payload
-
 
 def public_work_list_payload(works: Iterable[Work | Any]) -> list[dict[str, Any]]:
     return [public_work_payload(work) for work in works]
