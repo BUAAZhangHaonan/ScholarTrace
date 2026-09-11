@@ -294,6 +294,10 @@ async def _fan_out_query(
     async def _safe_search(connector: BaseConnector) -> list[RawCandidate]:
         with timer.stage(f"connector: {connector.source_name}"):
             try:
+                from scholartrace.connectors.arxiv import ArxivConnector as ArxivSource
+                if isinstance(connector, ArxivSource):
+                    return await connector.search(query, max_results=max_results,
+                        request_timeout_seconds=connector_timeout)
                 return await asyncio.wait_for(
                     connector.search(query, max_results=max_results),
                     timeout=connector_timeout,

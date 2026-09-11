@@ -259,13 +259,13 @@ async def test_arxiv_connector_enforces_min_interval(monkeypatch: pytest.MonkeyP
     assert sleeps == []
 
     # Second request 0.5s after the previous one: wait ~2.5s more.
-    connector._last_request_at = _time.monotonic() - 0.5
+    arxiv_module._source_gate()["last_started"] = _time.monotonic() - 0.5
     await connector._throttled_get({"q": "2"})
     assert len(sleeps) == 1
     assert 2.0 <= sleeps[0] <= 2.5
 
     # Third request long after the previous one: no wait needed.
-    connector._last_request_at = _time.monotonic() - 10.0
+    arxiv_module._source_gate()["last_started"] = _time.monotonic() - 10.0
     await connector._throttled_get({"q": "3"})
     assert len(sleeps) == 1
 

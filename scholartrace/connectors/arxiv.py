@@ -5,11 +5,12 @@ import logging
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 
 from scholartrace.config import Settings
-from scholartrace.connectors.base import BaseConnector
+from scholartrace.connectors.base import BaseConnector, SourceError
 from scholartrace.models.schemas import RawCandidate, SourceName
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,14 @@ _ARXIV_NS = "http://arxiv.org/schemas/atom"
 _PAGE_SIZE = 200
 _DELAY_SECONDS = 3
 _MIN_REQUEST_INTERVAL_SECONDS = 3.0
+_SOURCE_GATES = WeakKeyDictionary()
+
+
+def _source_gate():
+    loop = asyncio.get_running_loop()
+    if loop not in _SOURCE_GATES:
+        _SOURCE_GATES[loop] = {"lock": asyncio.Lock(), "last_started": None}
+    return _SOURCE_GATES[loop]
 
 
 class ArxivConnector(BaseConnector):
@@ -32,28 +41,28 @@ class ArxivConnector(BaseConnector):
             base_url="https://export.arxiv.org/api",
             timeout=60.0,
         )
-        # arXiv asks for >=3s between requests from the same source.
-        self._request_lock = asyncio.Lock()
-        self._last_request_at: float | None = None
+        # The source gate is shared across query tasks in this event loop.
 
-    async def _throttled_get(self, params: dict[str, Any]) -> httpx.Response:
-        """GET /query with a per-connector minimum interval between requests."""
-        async with self._request_lock:
-            if self._last_request_at is not None:
-                elapsed = time.monotonic() - self._last_request_at
-                wait = _MIN_REQUEST_INTERVAL_SECONDS - elapsed
+    async def _throttled_get(self, params: dict[str, Any], timeout_seconds: float = 45.0) -> httpx.Response:
+        gate = _source_gate()
+        async with gate["lock"]:
+            if gate["last_started"] is not None:
+                wait = _MIN_REQUEST_INTERVAL_SECONDS - (time.monotonic() - gate["last_started"])
                 if wait > 0:
                     await asyncio.sleep(wait)
-            resp = await self._http_get_with_retry(
-                self._client, "/query", params=params
-            )
-            self._last_request_at = time.monotonic()
-        return resp
+            gate["last_started"] = time.monotonic()
+            # Queue admission is bounded by the pipeline's total deadline.
+            # Only the admitted network operation consumes its request timeout.
+            try:
+                async with asyncio.timeout(timeout_seconds):
+                    return await self._http_get_with_retry(self._client, "/query", params=params)
+            except TimeoutError as exc:
+                raise SourceError("request_timeout", "arXiv network request exceeded its timeout", retryable=True) from exc
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-    async def search(self, query: str, max_results: int = 200) -> list[RawCandidate]:
+    async def search(self, query: str, max_results: int = 200, *, request_timeout_seconds: float = 45.0) -> list[RawCandidate]:
         results: list[RawCandidate] = []
         start = 0
 
@@ -66,7 +75,7 @@ class ArxivConnector(BaseConnector):
                 "start": start,
                 "max_results": page_size,
             }
-            resp = await self._throttled_get(params)
+            resp = await self._throttled_get(params, request_timeout_seconds)
 
             entries = _parse_atom_entries(resp.text)
             if not entries:
