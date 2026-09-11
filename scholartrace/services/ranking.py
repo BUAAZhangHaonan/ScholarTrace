@@ -122,7 +122,12 @@ def _relevance_scores(works: Sequence[Work], theme: Theme) -> list[float]:
     anchor_tokens: list[str] = []
     for fragment in anchor_fragments:
         anchor_tokens.extend(re.findall(r"[a-zA-Z][a-zA-Z\-]{2,}", fragment.lower()))
-    theme_doc = " ".join(anchor_tokens)
+    # Coarse lexical ranking may aid recall, but must not erase task objects
+    # omitted by frequency extraction (e.g. a once-mentioned required modality).
+    # Exclusions remain a semantic decision for the selector, not keyword vetoes.
+    theme_doc = "\n".join(part for part in (
+        theme.document_text, theme.compressed_summary, " ".join(anchor_tokens)
+    ) if part)
 
     # Paper documents: title repeated 2x + abstract for stronger title signal
     paper_docs: list[str] = []

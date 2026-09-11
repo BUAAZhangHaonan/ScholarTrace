@@ -87,11 +87,13 @@ Return your analysis as a JSON array. Each element must have:
 Return ONLY the JSON array, no other text."""
 
 _STAGE2_SELECTION_PROMPT_TEMPLATE = """You are a research assistant performing FINAL selection of academic papers for a research question.
-You will receive papers that have already been pre-screened and scored. Your job is to:
+You will receive coarse retrieval candidates; pre-screening is not evidence that they satisfy the research brief. Your job is to:
 
-1. Compare papers AGAINST EACH OTHER (not in isolation).
-2. Select the top {max_select} most valuable papers.
-3. Rank them from most to least valuable.
+1. Read the ORIGINAL research brief first. Its required objects, settings, and explicit exclusions are hard selection constraints; a search summary and coarse scores cannot relax them.
+2. For each candidate, check whether the provided title/abstract actually supports a connection to those required objects and settings. Reject papers that violate an exclusion, merely share a broad topic, or lack enough evidence of the required connection. Do not invent applicability from a generic analogy.
+3. Compare only eligible papers AGAINST EACH OTHER, select at most {max_select}, then rank them. Return zero selected papers if no candidate qualifies. An empty result honestly reports a retrieval gap.
+
+Explain the specific scope match or violation in each reason. General conceptual background is not a substitute when the user requested directly relevant work or excluded that background category.
 
 Current date: {current_date}
 Current year: {current_year}

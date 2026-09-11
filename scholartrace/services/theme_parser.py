@@ -427,13 +427,18 @@ def _compress_with_llm(document_text: str) -> str | None:
                         {"role": "system", "content": _COMPRESSION_SYSTEM_PROMPT},
                         {"role": "user", "content": document_text},
                     ],
+                    "thinking": {"type": "disabled"},
                     "temperature": 0.3,
                     "max_tokens": 200,
                 },
             )
             resp.raise_for_status()
             data = resp.json()
-            content = data["choices"][0]["message"]["content"].strip()
+            choice = data["choices"][0]
+            if choice.get("finish_reason") == "length":
+                logger.warning("Topic compression was truncated; retaining original brief and heuristic queries")
+                return None
+            content = (choice["message"].get("content") or "").strip()
             if content:
                 logger.info("LLM topic compression produced: %s", content[:100])
                 return content
