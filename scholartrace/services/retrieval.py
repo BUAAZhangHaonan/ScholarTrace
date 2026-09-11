@@ -426,8 +426,6 @@ def _get_model_context_tokens(entry: ModelPoolEntry, settings: Settings) -> int:
         if "4.5" in entry.model:
             return 128_000
         return 128_000  # glm-5-turbo and other GLM models
-    if entry.backend == "deepseek":
-        return 128_000
     if entry.backend == "qwen":
         return 32_768
     return 128_000
@@ -468,7 +466,8 @@ async def _batched_select_papers(
     in a single call.  For smaller context windows, splits papers into
     batches, calls select_papers() per batch, then merges results.
     """
-    budget = PromptBudget(model_context_tokens=context_tokens)
+    budget = PromptBudget(model_context_tokens=context_tokens,
+        response_headroom_tokens=getattr(agent,"_max_output_tokens",None) or 16_000)
 
     # Estimate each paper's snippet cost
     snippets = [DeepXivAgent.paper_snippet(p, budget) for p in paper_dicts]
@@ -687,7 +686,6 @@ async def run_query_pipeline(
         except Exception as exc:
             logger.exception("[PIPELINE] Theme parsing failed; using raw text")
             theme = Theme(
-                id="parse-failed",
                 document_text=document_text,
                 parsed_queries=[document_text[:200]] if document_text else [],
             )
@@ -775,10 +773,10 @@ async def run_query_pipeline(
         "selection_completed":False,
         "candidates":[public_work_payload(work) for work in agent_candidates]})
 
-    # Use compressed summary for Agent if available, otherwise full document text
-    theme_description = (
-        theme.compressed_summary if theme.compressed_summary else theme.document_text
-    )
+    # Search compression is a retrieval aid, never a replacement for user constraints.
+    theme_description = "Original research brief (authoritative):\n" + theme.document_text
+    if theme.compressed_summary:
+        theme_description += "\n\nSearch summary (non-authoritative; preserve all original constraints):\n" + theme.compressed_summary
 
     # Build paper dicts for the agent
     paper_dicts = [
@@ -898,7 +896,7 @@ async def run_query_pipeline(
             pipeline_errors.append(last_error)
         fallback_agent = DeepXivAgent(
             api_key="",
-            base_url=resolved.bigmodel_base_url,
+            base_url=resolved.deepseek_base_url,
             model="fallback",
             fallback_top_k=resolved.deepxiv_agent_fallback_top_k,
         )

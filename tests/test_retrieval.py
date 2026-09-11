@@ -791,7 +791,7 @@ class TestQueryPipeline:
 
             async def select_papers(self, papers, question, *, max_select, system_prompt):
                 assert len(papers) == 3
-                assert question == "query theme"
+                assert "Original research brief (authoritative):\nquery theme" in question
                 return [
                     {
                         "index": 1,

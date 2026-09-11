@@ -281,6 +281,8 @@ async def _query_once(
 
     payload = {
         "theme_id": result.theme.id,
+        "parsed_queries": result.theme.parsed_queries,
+        "brief_preserved_for_selection": True,
         "total_retrieved": result.total_retrieved,
         "total_after_dedup": result.total_after_dedup,
         "total_after_first_stage": result.total_after_first_stage,

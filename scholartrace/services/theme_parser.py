@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 _COMPRESSION_SYSTEM_PROMPT = (
     "You are a research assistant. Given a research brief, compress it into 1-2 concise "
-    "search sentences that capture the core research topic, specific methods, and unique aspects. "
+    "search sentences that capture the core research topic, specific methods, and unique aspects. Preserve task boundaries and explicit exclusions; do not broaden scope. "
     "Focus on distinctive keywords and phrases that would help retrieve the most relevant papers. "
     "Output ONLY the search sentences, nothing else. No explanation, no labels, no markdown."
 )
@@ -413,8 +413,6 @@ def _compress_with_llm(document_text: str) -> str | None:
     model = settings.llm_compression_model
     base_url = settings.deepseek_base_url
 
-    # Truncate input to avoid overwhelming the compression model
-    truncated = document_text[:3000] if len(document_text) > 3000 else document_text
 
     try:
         client = httpx.Client(timeout=30.0)
@@ -427,7 +425,7 @@ def _compress_with_llm(document_text: str) -> str | None:
                     "model": model,
                     "messages": [
                         {"role": "system", "content": _COMPRESSION_SYSTEM_PROMPT},
-                        {"role": "user", "content": truncated},
+                        {"role": "user", "content": document_text},
                     ],
                     "temperature": 0.3,
                     "max_tokens": 200,
