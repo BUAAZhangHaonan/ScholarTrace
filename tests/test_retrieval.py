@@ -939,7 +939,7 @@ class TestQueryPipeline:
             document_text="selected query theme",
             parsed_queries=["selected query theme"],
         )
-        settings = Settings(bigmodel_api_key="glm-key", final_limit=1, agent_candidate_limit=3)
+        settings = Settings(bigmodel_api_key="glm-key", final_limit=3, agent_candidate_limit=3)
 
         cands = [
             _make_candidate("Alignment Paper Alpha", doi="10.3/a", openalex_id="W20"),

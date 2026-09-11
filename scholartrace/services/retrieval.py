@@ -549,7 +549,7 @@ async def _batched_select_papers(
         if not batch_papers:
             continue
 
-        per_batch_select = max(1, requested_final // len(batches) + 2)
+        per_batch_select = requested_final
         with timer.stage(f"select_papers(batch_{batch_idx + 1}/{len(batches)})"):
             try:
                 batch_results = await agent.select_papers(
@@ -605,7 +605,17 @@ async def _batched_select_papers(
             len(batches),
         )
 
-    return list(merged.values())
+    # Local ranks cannot be compared across independently assessed batches.
+    # Compare the common relevance scale and assign one global selected rank.
+    globally_ordered = sorted(merged.values(), key=lambda item: (-item["relevance"], item["index"]))
+    rank = 0
+    for item in globally_ordered:
+        if item["selected"]:
+            rank += 1
+            item["final_rank"] = rank
+        else:
+            item["final_rank"] = None
+    return globally_ordered
 
 
 def _collect_selection_works(
@@ -613,6 +623,8 @@ def _collect_selection_works(
     agent_candidates: list[Work],
 ) -> tuple[list[Work], list[Work]]:
     """Convert select_papers() results into (all_scored, selected) works."""
+    from scholartrace.models.selection import validate_selection
+    results = validate_selection(results, len(agent_candidates))
     scored: list[Work] = []
     selected: list[Work] = []
     for item in results:
@@ -934,22 +946,9 @@ async def run_query_pipeline(
     # Ensure fallback/supplement picks are truly top-scored, not LLM output order.
     scored.sort(key=lambda w: w.agent_score, reverse=True)
 
-    if not selected:
-        logger.warning("[PIPELINE] Agent selected nothing; using top-scored fallback")
-        selected = scored[: max(1, resolved.deepxiv_agent_fallback_top_k)]
-    elif len(selected) < requested_final:
-        # Supplement with top-scored papers the agent didn't pick
-        selected_ids = {id(w) for w in selected}
-        fill = [w for w in scored if id(w) not in selected_ids]
-        fill_count = min(len(fill), requested_final - len(selected))
-        if fill_count > 0:
-            logger.info(
-                "[PIPELINE] Agent selected %d < final_limit=%d; supplementing %d from scored",
-                len(selected),
-                requested_final,
-                fill_count,
-            )
-            selected = selected + fill[:fill_count]
+    # final_limit is a ceiling. Explicit scientific rejection is never
+    # overridden to fill a list, and array order is not a ranking signal.
+    selected.sort(key=lambda work: (work.agent_rank or float("inf"), -work.agent_score, work.id))
 
     final_works = selected[: max(1, requested_final)]
     with pipeline_timer.stage("storage_save"):

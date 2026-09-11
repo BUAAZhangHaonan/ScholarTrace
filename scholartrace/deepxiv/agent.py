@@ -109,7 +109,7 @@ Return your analysis as a JSON array. Each element must have:
 - "reason": one sentence explaining why selected or rejected
 
 SELECTION RULES:
-- Select exactly {max_select} papers (or fewer if not enough qualify).
+- Select at most {max_select} papers; return fewer, including zero, when others do not qualify.
 - Only select papers with relevance >= 5.
 - Max selection: {max_select} papers.
 Return ONLY the JSON array, no other text."""
@@ -229,7 +229,11 @@ class DeepXivAgent:
 
         content = await self._raw_llm_call(payload, len(papers))
         results = self._parse_json_response(content, len(papers), strict=True)
-        return results
+        from scholartrace.models.selection import validate_selection
+        try:
+            return validate_selection(results, len(papers))
+        except ValueError as exc:
+            raise DeepXivAgentError("Invalid selection contract: " + str(exc)) from exc
 
     async def select_papers(
         self,
