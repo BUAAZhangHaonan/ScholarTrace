@@ -768,6 +768,13 @@ async def run_query_pipeline(
             works=saved, status=pipeline_status, errors=pipeline_errors, diagnostics=diagnostics,
         )
 
+    from scholartrace.services.query_requests import checkpoint_material
+    from scholartrace.api.payloads import public_work_payload
+    checkpoint_material({"stage":"retrieved_candidates", "theme_id":theme.id,
+        "original_brief":theme.document_text, "parsed_queries":theme.parsed_queries,
+        "selection_completed":False,
+        "candidates":[public_work_payload(work) for work in agent_candidates]})
+
     # Use compressed summary for Agent if available, otherwise full document text
     theme_description = (
         theme.compressed_summary if theme.compressed_summary else theme.document_text

@@ -215,9 +215,7 @@ def _fulltext_message(
     return "Full text is unavailable."
 
 
-@mcp.tool()
-@safe_tool
-async def query(
+async def _query_once(
     theme_document: str,
     final_limit: int = 20,
     agent_candidate_limit: int = 150,
@@ -295,6 +293,29 @@ async def query(
         "papers": papers,
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+@mcp.tool()
+@safe_tool
+async def query(
+    theme_document: str,
+    final_limit: int = 20,
+    agent_candidate_limit: int = 150,
+    coarse_pool_limit: int | None = None,
+    include_rationale: bool = True,
+    request_id: str | None = None,
+) -> str:
+    """Search and select papers; reuse request_id to wait for or recover the same query."""
+    from scholartrace.services.query_requests import execute_query
+    if not theme_document.strip():
+        return tool_error_json("invalid_request", "theme_document must not be empty")
+    inputs=dict(theme_document=theme_document,final_limit=final_limit,
+        agent_candidate_limit=agent_candidate_limit,coarse_pool_limit=coarse_pool_limit,
+        include_rationale=include_rationale)
+    try:
+        return await execute_query(_get_storage(),request_id,inputs,lambda:_query_once(**inputs))
+    except ValueError as exc:
+        return tool_error_json("invalid_request", str(exc))
 
 
 @mcp.tool()

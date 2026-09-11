@@ -218,7 +218,8 @@ async def test_query_returns_internal_error_when_pipeline_raises():
 
     result = json.loads(result_str)
     assert result["error"]["code"] == "internal_error"
-    assert result["error"]["retryable"] is True
+    assert result["error"]["retryable"] is False
+    assert result["request_id"] and result["cost"]["schema_version"] == "mcp.cost.v1"
 
 
 @pytest.mark.asyncio
