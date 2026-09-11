@@ -53,7 +53,11 @@ class RuntimeBudgetManager:
                     if remaining <= 0:
                         raise RateLimitExceeded(policy.name, 1)
                     # Release lock, wait for a slot to free up
-                    await self._condition.wait(timeout=remaining)
+                    try:
+                        async with asyncio.timeout(remaining):
+                            await self._condition.wait()
+                    except TimeoutError as exc:
+                        raise RateLimitExceeded(policy.name, 1) from exc
                     continue
 
                 # Slot available

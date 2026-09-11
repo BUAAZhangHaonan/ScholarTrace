@@ -126,11 +126,11 @@ class ModelPool:
             await asyncio.sleep(0.05)
         raise RuntimeError("ModelPool: no model available within timeout")
 
-    def release(self, entry: ModelPoolEntry, *, success: bool) -> None:
+    def release(self, entry: ModelPoolEntry, *, success: bool | None) -> None:
         """Release a model slot back to the pool."""
         if success:
             entry.record_success()
-        else:
+        elif success is False:
             entry.record_error()
         entry.semaphore.release()
 
@@ -257,6 +257,8 @@ class QueryPipelineResult:
     works: list[Work]
     status: str = "success"
     errors: list[str] = field(default_factory=list)
+    diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    selection_origin: str = "agent"
 
 
 class QueryPipelineRuntimeError(RuntimeError):
@@ -321,6 +323,7 @@ async def _fan_out_query(
     max_results: int,
     *,
     connector_timeout: float = 45.0,
+    diagnostics: list[dict] | None = None,
 ) -> list[RawCandidate]:
     """Run one query against all connectors concurrently, tolerating individual failures.
 
@@ -346,6 +349,11 @@ async def _fan_out_query(
 
     candidates: list[RawCandidate] = []
     for connector, result in zip(connectors, results):
+        if diagnostics is not None:
+            diagnostics.append({"stage": "retrieval", "source": str(connector.source_name),
+                "query": query, "status": "error" if isinstance(result, Exception) else "success",
+                "error_code": type(result).__name__ if isinstance(result, Exception) else None,
+                "returned_count": 0 if isinstance(result, Exception) else len(result)})
         if isinstance(result, Exception):
             logger.warning(
                 "Connector %s failed for query %r: %s",
@@ -363,6 +371,7 @@ async def _collect_ranked_works(
     theme: Theme,
     storage: StorageService,
     settings: Settings,
+    diagnostics: list[dict] | None = None,
 ) -> tuple[list[Work], int, int]:
     max_attempts = 1 + max(0, settings.retrieval_query_max_retries)
     timer = PipelineTimer("collect_ranked_works")
@@ -382,6 +391,7 @@ async def _collect_ranked_works(
                             query,
                             settings.max_results_per_source_per_query,
                             connector_timeout=settings.retrieval_connector_timeout_seconds,
+                            diagnostics=diagnostics,
                         )
                         for query in theme.parsed_queries
                     ],
@@ -495,6 +505,7 @@ async def _batched_select_papers(
     context_tokens: int,
     requested_final: int,
     timer: PipelineTimer,
+    diagnostics: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Select papers using batched LLM calls if papers exceed context window.
 
@@ -574,6 +585,10 @@ async def _batched_select_papers(
                         len(batches),
                         retry_exc,
                     )
+                    if diagnostics is not None:
+                        diagnostics.append({"stage": "selection", "batch": batch_idx + 1,
+                            "status": "error", "error_code": type(retry_exc).__name__,
+                            "candidate_count": batch_size})
                     dropped_batches += 1
                     continue
 
@@ -697,6 +712,8 @@ async def run_query_pipeline(
     pipeline_timer = PipelineTimer("query_pipeline")
     pipeline_status = "success"
     pipeline_errors: list[str] = []
+    diagnostics: list[dict] = []
+    selection_origin = "agent"
     logger.info(
         "[PIPELINE] === Query pipeline started === "
         "final_limit=%s agent_candidate_limit=%s coarse_pool_limit=%s",
@@ -738,6 +755,7 @@ async def run_query_pipeline(
                     theme,
                     storage,
                     resolved,
+                    diagnostics=diagnostics,
                 )
             logger.info(
                 "[PIPELINE] Retrieval done: raw=%d dedup=%d ranked=%d",
@@ -760,9 +778,14 @@ async def run_query_pipeline(
                 total_final=0,
                 works=saved,
                 status="retrieval_failed",
-                errors=[str(retrieval_exc)],
+                errors=[type(retrieval_exc).__name__],
+                diagnostics=diagnostics,
             )
 
+    retrieval_failures = [d for d in diagnostics if d.get("status") == "error"]
+    if retrieval_failures:
+        pipeline_status = "partial" if ranked else "retrieval_failed"
+        pipeline_errors.append("Some retrieval sources failed; coverage is incomplete.")
     total_after_first_stage = len(ranked)
     coarse_limit = (
         resolved.target_candidate_pool if coarse_pool_limit is None else coarse_pool_limit
@@ -785,7 +808,7 @@ async def run_query_pipeline(
             total_after_first_stage=total_after_first_stage,
             total_agent_candidates=0,
             total_final=0,
-            works=saved,
+            works=saved, status=pipeline_status, errors=pipeline_errors, diagnostics=diagnostics,
         )
 
     # Use compressed summary for Agent if available, otherwise full document text
@@ -855,6 +878,7 @@ async def run_query_pipeline(
                         context_tokens=context_tokens,
                         max_output_tokens=max_output_tokens,
                     )
+                    succeeded = None
                     try:
                         selection_results = await _batched_select_papers(
                             agent,
@@ -864,8 +888,9 @@ async def run_query_pipeline(
                             context_tokens=context_tokens,
                             requested_final=requested_final,
                             timer=pipeline_timer,
+                            diagnostics=diagnostics,
                         )
-                        pool.release(entry, success=True)
+                        succeeded = True
                         logger.info(
                             "[PIPELINE] %s/%s SUCCEEDED, selected=%d",
                             entry.backend,
@@ -875,7 +900,7 @@ async def run_query_pipeline(
                         break
                     except (DeepXivAgentError, Exception) as exc:
                         last_error = str(exc)
-                        pool.release(entry, success=False)
+                        succeeded = False
                         logger.warning(
                             "[PIPELINE] %s/%s FAILED: %s",
                             entry.backend,
@@ -883,6 +908,7 @@ async def run_query_pipeline(
                             exc,
                         )
                     finally:
+                        pool.release(entry, success=succeeded)
                         await agent.close()
     except TimeoutError:
         logger.warning(
@@ -893,6 +919,7 @@ async def run_query_pipeline(
 
     # Deterministic fallback if all model attempts failed
     if selection_results is None:
+        selection_origin = "deterministic_fallback"
         logger.warning(
             "[PIPELINE] ALL models FAILED; deterministic fallback. Last error: %s",
             last_error,
@@ -939,9 +966,12 @@ async def run_query_pipeline(
             total_final=0,
             works=saved,
             status=pipeline_status,
-            errors=pipeline_errors,
+            errors=pipeline_errors, diagnostics=diagnostics, selection_origin=selection_origin,
         )
 
+    if any(d.get("stage") == "selection" and d.get("status") == "error" for d in diagnostics):
+        pipeline_status = "partial"
+        pipeline_errors.append("Some selection batches failed; candidate coverage is incomplete.")
     scored, selected = _collect_selection_works(selection_results, agent_candidates)
     # Ensure fallback/supplement picks are truly top-scored, not LLM output order.
     scored.sort(key=lambda w: w.agent_score, reverse=True)
@@ -969,7 +999,7 @@ async def run_query_pipeline(
         total_final=len(saved),
         works=saved,
         status=pipeline_status,
-        errors=pipeline_errors,
+        errors=pipeline_errors, diagnostics=diagnostics, selection_origin=selection_origin,
     )
 
 

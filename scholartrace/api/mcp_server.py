@@ -289,6 +289,8 @@ async def query(
         "total_final": result.total_final,
         "status": result.status,
         "errors": result.errors,
+        "diagnostics": getattr(result, "diagnostics", []),
+        "selection_origin": getattr(result, "selection_origin", "agent"),
         "papers": papers,
     }
     return json.dumps(payload, ensure_ascii=False)
