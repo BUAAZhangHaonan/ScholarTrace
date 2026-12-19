@@ -37,21 +37,26 @@ def create_mcp(settings: Settings | None = None) -> FastMCP:
 def create_mcp_sse_app(settings: Settings | None = None):
     from contextlib import asynccontextmanager
     from starlette.applications import Starlette
-    from starlette.routing import Mount
 
     runtime_settings = settings or get_settings()
-    inner_app = mcp.sse_app()
+    sse_app = mcp.sse_app()
+    # Streamable HTTP endpoint for DSH and other modern MCP clients.
+    # The legacy SSE routes (/sse, /messages/) stay served on the same port.
+    streamable_http_app = mcp.streamable_http_app()
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
         global _deepxiv_connector
-        if _deepxiv_connector is not None:
-            await _deepxiv_connector.close()
-            _deepxiv_connector = None
+        async with mcp.session_manager.run():
+            try:
+                yield
+            finally:
+                if _deepxiv_connector is not None:
+                    await _deepxiv_connector.close()
+                    _deepxiv_connector = None
 
     app = Starlette(
-        routes=[Mount("/", app=inner_app)],
+        routes=[*streamable_http_app.routes, *sse_app.routes],
         lifespan=lifespan,
     )
 
